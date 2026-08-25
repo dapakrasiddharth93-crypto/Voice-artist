@@ -1,0 +1,7 @@
+{
+  "name": "AI Voice Generator",
+  "description": "Convert any written text into natural, expressive AI voice speech with multiple voices, emotions, and audio download.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
