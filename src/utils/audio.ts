@@ -25,7 +25,48 @@ export function downloadAudioFile(base64: string, filename = 'ai-voice-speech.wa
   }, 1000);
 }
 
-// Browser Web Speech API fallback
+// Browser Web Speech API fallback with robust voice detection
+export function getBestBrowserVoice(text: string, preferredVoiceName?: string): SpeechSynthesisVoice | null {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+
+  // 1. If preferred voice name specified
+  if (preferredVoiceName) {
+    const matched = voices.find((v) =>
+      v.name.toLowerCase().includes(preferredVoiceName.toLowerCase())
+    );
+    if (matched) return matched;
+  }
+
+  // 2. Check if Hindi text
+  const isHindi = /[\u0900-\u097F]/.test(text);
+  if (isHindi) {
+    const hindiVoice = voices.find(
+      (v) =>
+        v.lang.startsWith('hi') ||
+        v.name.toLowerCase().includes('hindi') ||
+        v.name.toLowerCase().includes('swara') ||
+        v.name.toLowerCase().includes('madhur') ||
+        v.name.toLowerCase().includes('india')
+    );
+    if (hindiVoice) return hindiVoice;
+  }
+
+  // 3. Indian English / Natural Voice fallback
+  const inVoice = voices.find(
+    (v) =>
+      v.lang.includes('en-IN') ||
+      v.name.toLowerCase().includes('india') ||
+      v.name.toLowerCase().includes('natural') ||
+      v.name.toLowerCase().includes('google')
+  );
+  if (inVoice) return inVoice;
+
+  // 4. Default default or first voice
+  return voices.find((v) => v.default) || voices[0] || null;
+}
+
 export function speakWithBrowserSpeech(
   text: string,
   options: {
@@ -33,6 +74,7 @@ export function speakWithBrowserSpeech(
     pitch?: number;
     voiceName?: string;
     lang?: string;
+    onStart?: () => void;
     onEnd?: () => void;
     onError?: (err: any) => void;
   } = {}
@@ -44,24 +86,17 @@ export function speakWithBrowserSpeech(
   window.speechSynthesis.cancel();
 
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = options.rate || 1.0;
-  utterance.pitch = options.pitch || 1.0;
+  utterance.rate = Math.max(0.5, Math.min(2.0, options.rate || 1.0));
+  utterance.pitch = Math.max(0.5, Math.min(2.0, options.pitch || 1.0));
 
-  const voices = window.speechSynthesis.getVoices();
-
-  // Try to find matching voice for Hindi or English
-  if (options.voiceName) {
-    const matched = voices.find((v) => v.name.toLowerCase().includes(options.voiceName!.toLowerCase()));
-    if (matched) utterance.voice = matched;
-  } else {
-    // Check if text is Hindi
-    const isHindi = /[\u0900-\u097F]/.test(text);
-    if (isHindi) {
-      const hindiVoice = voices.find((v) => v.lang.startsWith('hi') || v.name.toLowerCase().includes('hindi') || v.name.toLowerCase().includes('india'));
-      if (hindiVoice) utterance.voice = hindiVoice;
-    }
+  const bestVoice = getBestBrowserVoice(text, options.voiceName);
+  if (bestVoice) {
+    utterance.voice = bestVoice;
   }
 
+  if (options.onStart) {
+    utterance.onstart = options.onStart;
+  }
   if (options.onEnd) {
     utterance.onend = options.onEnd;
   }

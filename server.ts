@@ -34,6 +34,18 @@ function pcm16ToWavBuffer(pcmBuffer: Buffer, sampleRate = 24000, numChannels = 1
   return Buffer.concat([header, pcmBuffer]);
 }
 
+// In-memory TTS Cache to avoid redundant API calls and prevent 429 quota limits
+interface CachedTTS {
+  audioBase64: string;
+  timestamp: number;
+}
+const ttsCache = new Map<string, CachedTTS>();
+const CACHE_TTL_MS = 1000 * 60 * 60 * 4; // 4 hours
+
+function getCacheKey(text: string, voiceName: string, emotion: string, speed: number): string {
+  return `${voiceName.toLowerCase()}_${emotion.toLowerCase()}_${speed}_${text.trim()}`;
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -88,6 +100,23 @@ async function startServer() {
       }
 
       const cleanText = text.trim();
+      const chosenVoice = isCustomVoice && baseVoice ? baseVoice : voiceName || 'Kore';
+
+      // Check cache first to save Gemini API quota
+      const cacheKey = getCacheKey(cleanText, chosenVoice, emotion, speed);
+      const cached = ttsCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+        return res.json({
+          success: true,
+          audioBase64: cached.audioBase64,
+          mimeType: 'audio/wav',
+          voiceName,
+          emotion,
+          text: cleanText,
+          generatedAt: new Date(cached.timestamp).toISOString(),
+          fromCache: true,
+        });
+      }
 
       // Emotion & style instructions for speech delivery
       const toneParts: string[] = [];
@@ -104,7 +133,6 @@ async function startServer() {
       }
 
       const promptText = `${promptInstruction}${cleanText}`;
-      const chosenVoice = isCustomVoice && baseVoice ? baseVoice : voiceName || 'Kore';
 
       const ai = getGeminiClient();
 
@@ -150,6 +178,12 @@ async function startServer() {
         const wavBuffer = pcm16ToWavBuffer(rawBuffer, sampleRate, 1);
         wavBase64 = wavBuffer.toString('base64');
       }
+
+      // Store in memory cache to save future quota
+      ttsCache.set(cacheKey, {
+        audioBase64: wavBase64,
+        timestamp: Date.now(),
+      });
 
       return res.json({
         success: true,

@@ -33,10 +33,14 @@ export default function App() {
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNotification, setStatusNotification] = useState<{
+    type: 'quota-fallback' | 'info' | 'ready';
+    message: string;
+  } | null>(null);
   const [isQuotaError, setIsQuotaError] = useState<boolean>(false);
   const [retryCountdown, setRetryCountdown] = useState<number>(0);
   const [autoFallback, setAutoFallback] = useState<boolean>(() => {
-    return localStorage.getItem('awaaz_auto_fallback') === 'true';
+    return localStorage.getItem('awaaz_auto_fallback') !== 'false';
   });
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [isAddVoiceOpen, setIsAddVoiceOpen] = useState<boolean>(false);
@@ -75,6 +79,10 @@ export default function App() {
       setRetryCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
+          setStatusNotification({
+            type: 'ready',
+            message: 'Studio AI is ready again! (स्टूडियो एआई अब तैयार है)',
+          });
           return 0;
         }
         return prev - 1;
@@ -142,7 +150,6 @@ export default function App() {
   const speakInstantlyWithBrowser = (textToSpeak = text) => {
     if (!textToSpeak.trim()) return;
     setErrorMessage(null);
-    setIsQuotaError(false);
     try {
       speakWithBrowserSpeech(textToSpeak, {
         rate: speed,
@@ -159,7 +166,7 @@ export default function App() {
         id: `clip_${Date.now()}`,
         text: textToSpeak.trim(),
         voiceId: selectedVoice.id,
-        voiceName: `${selectedVoice.name} (Browser Voice)`,
+        voiceName: `${selectedVoice.name} (Instant Voice)`,
         emotion,
         engine: 'browser',
         timestamp: Date.now(),
@@ -177,8 +184,20 @@ export default function App() {
     setErrorMessage(null);
     setIsLoading(true);
 
+    // If already in browser engine, speak immediately
     if (engine === 'browser') {
       speakInstantlyWithBrowser(text);
+      setIsLoading(false);
+      return;
+    }
+
+    // If Studio AI is currently in cooldown and auto-fallback is enabled, speak instantly without failing
+    if (retryCountdown > 0 && autoFallback) {
+      speakInstantlyWithBrowser(text);
+      setStatusNotification({
+        type: 'quota-fallback',
+        message: `Studio AI cooldown active (${retryCountdown}s remaining) — Spoken instantly with Offline Voice engine! (बिना रुके तुरंत बोला गया)`,
+      });
       setIsLoading(false);
       return;
     }
@@ -204,12 +223,16 @@ export default function App() {
       if (!res.ok || !data.success) {
         if (data.isQuotaError || res.status === 429) {
           setIsQuotaError(true);
-          const delay = data.retryDelaySeconds || 45;
+          const delay = data.retryDelaySeconds || 30;
           setRetryCountdown(delay);
 
           if (autoFallback) {
-            // Auto fallback seamlessly to browser speech
+            // Auto fallback seamlessly to browser speech so user is never blocked!
             speakInstantlyWithBrowser(text);
+            setStatusNotification({
+              type: 'quota-fallback',
+              message: `Gemini Studio limit reached (10 req/min). Spoke instantly with Offline Voice so you don't have to wait! (तुरंत आवाज़ चालू हो गई)`,
+            });
             setIsLoading(false);
             return;
           }
@@ -219,6 +242,7 @@ export default function App() {
 
       setIsQuotaError(false);
       setRetryCountdown(0);
+      setStatusNotification(null);
       const generatedAudioBase64 = data.audioBase64;
 
       setActiveSpeech({
@@ -243,11 +267,25 @@ export default function App() {
       setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
     } catch (err: any) {
       console.error('TTS Generation error:', err);
-      const isQuota = err.message?.includes('quota') || err.message?.includes('429');
+      const isQuota =
+        err.message?.includes('quota') ||
+        err.message?.includes('429') ||
+        err.message?.includes('RESOURCE_EXHAUSTED');
+
       if (isQuota) {
         setIsQuotaError(true);
-        if (!retryCountdown) setRetryCountdown(45);
+        if (!retryCountdown) setRetryCountdown(30);
+
+        if (autoFallback) {
+          speakInstantlyWithBrowser(text);
+          setStatusNotification({
+            type: 'quota-fallback',
+            message: `Free Tier Studio quota busy — Spoken instantly with Offline Voice engine!`,
+          });
+          return;
+        }
       }
+
       setErrorMessage(
         err.message || 'Could not generate speech. You can also try Instant Browser mode.'
       );
@@ -296,6 +334,63 @@ export default function App() {
 
       {/* Main Content Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
+        {/* Status Notification Banner (Auto-fallback, Cooldown & Ready updates) */}
+        {statusNotification && !errorMessage && (
+          <div
+            id="status-notification-banner"
+            className="p-4 sm:p-5 rounded-3xl border border-[#00f2ff]/30 bg-gradient-to-r from-[#00f2ff]/10 via-[#7000ff]/10 to-transparent flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 backdrop-blur-md shadow-[0_0_20px_rgba(0,242,255,0.15)] transition-all animate-fadeIn"
+          >
+            <div className="flex items-start gap-3 flex-1">
+              <div className="w-8 h-8 rounded-xl bg-[#00f2ff]/20 border border-[#00f2ff]/40 flex items-center justify-center text-[#00f2ff] shrink-0 mt-0.5 shadow-[0_0_10px_rgba(0,242,255,0.3)]">
+                <Volume2 className="w-4 h-4" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-semibold text-white">
+                    {statusNotification.message}
+                  </p>
+                  {retryCountdown > 0 && (
+                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-[#00f2ff]/20 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full">
+                      Studio AI Cooldown: {retryCountdown}s
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-white/60">
+                  Tip: Instant mode has no request limits and works offline in your browser.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end flex-wrap">
+              {engine !== 'browser' && (
+                <button
+                  type="button"
+                  onClick={() => setEngine('browser')}
+                  className="text-xs px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono transition border border-white/10"
+                >
+                  USE INSTANT ENGINE (UNLIMITED)
+                </button>
+              )}
+              {statusNotification.type === 'ready' && engine === 'gemini' && (
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  className="text-xs px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00f2ff] to-[#7000ff] text-white font-mono font-bold transition shadow-[0_0_10px_rgba(0,242,255,0.3)]"
+                >
+                  TRY STUDIO AI NOW
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setStatusNotification(null)}
+                className="text-xs px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white transition font-mono"
+              >
+                DISMISS
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Quota / Error notification */}
         {errorMessage && (
           <div
