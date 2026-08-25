@@ -1,22 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, RotateCcw, Download, Share2, Check, VolumeX, Volume2, Music2, Film } from 'lucide-react';
-import { downloadAudioFile } from '../utils/audio';
+import { Play, Pause, RotateCcw, Download, Share2, Check, VolumeX, Volume2, Music2, Film, Zap } from 'lucide-react';
+import { downloadAudioFile, speakWithBrowserSpeech, stopBrowserSpeech } from '../utils/audio';
 
 interface AudioPlayerVisualizerProps {
-  audioBase64: string;
+  audioBase64?: string;
   voiceName: string;
   emotion: string;
   spokenText: string;
   playbackSpeed: number;
+  generationTimeMs?: number;
   onOpenSaveToGallery?: () => void;
 }
 
 export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
-  audioBase64,
+  audioBase64 = '',
   voiceName,
   emotion,
   spokenText,
   playbackSpeed,
+  generationTimeMs,
   onOpenSaveToGallery,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -32,7 +34,10 @@ export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
 
   // Setup blob URL from base64
   useEffect(() => {
-    if (!audioBase64) return;
+    if (!audioBase64) {
+      setAudioUrl('');
+      return;
+    }
     try {
       const binaryString = window.atob(audioBase64);
       const bytes = new Uint8Array(binaryString.length);
@@ -58,7 +63,7 @@ export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
     }
   }, [playbackSpeed]);
 
-  // Autoplay on new generation
+  // Autoplay on new generation if audioUrl exists
   useEffect(() => {
     if (audioRef.current && audioUrl) {
       audioRef.current.currentTime = 0;
@@ -137,30 +142,57 @@ export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
   }, [isPlaying]);
 
   const togglePlay = () => {
-    if (!audioRef.current) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-      setIsPlaying(false);
+    if (audioRef.current && audioUrl) {
+      if (isPlaying) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        audioRef.current.play().then(() => setIsPlaying(true));
+      }
     } else {
-      audioRef.current.play().then(() => setIsPlaying(true));
+      if (isPlaying) {
+        stopBrowserSpeech();
+        setIsPlaying(false);
+      } else {
+        setIsPlaying(true);
+        speakWithBrowserSpeech(spokenText, {
+          voiceName,
+          rate: playbackSpeed,
+          onStart: () => setIsPlaying(true),
+          onEnd: () => setIsPlaying(false),
+          onError: () => setIsPlaying(false),
+        });
+      }
     }
   };
 
   const handleReplay = () => {
-    if (!audioRef.current) return;
-    audioRef.current.currentTime = 0;
-    audioRef.current.play().then(() => setIsPlaying(true));
+    if (audioRef.current && audioUrl) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().then(() => setIsPlaying(true));
+    } else {
+      stopBrowserSpeech();
+      setIsPlaying(true);
+      speakWithBrowserSpeech(spokenText, {
+        voiceName,
+        rate: playbackSpeed,
+        onStart: () => setIsPlaying(true),
+        onEnd: () => setIsPlaying(false),
+        onError: () => setIsPlaying(false),
+      });
+    }
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const time = parseFloat(e.target.value);
-    if (audioRef.current) {
+    if (audioRef.current && audioUrl) {
       audioRef.current.currentTime = time;
       setCurrentTime(time);
     }
   };
 
   const handleDownload = () => {
+    if (!audioBase64) return;
     const filename = `vocal-ai-${voiceName.toLowerCase()}-${Date.now()}.wav`;
     downloadAudioFile(audioBase64, filename);
   };
@@ -214,6 +246,12 @@ export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
               {emotion.toUpperCase()}
             </span>
           )}
+          {generationTimeMs && (
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#00f2ff]/15 text-[#00f2ff] border border-[#00f2ff]/30 font-mono font-bold flex items-center gap-1 shadow-[0_0_8px_rgba(0,242,255,0.2)]">
+              <Zap className="w-3 h-3 text-[#00f2ff]" />
+              {(generationTimeMs / 1000).toFixed(2)}s
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
@@ -239,15 +277,17 @@ export const AudioPlayerVisualizer: React.FC<AudioPlayerVisualizerProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="text-xs px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00f2ff] to-[#7000ff] hover:opacity-90 text-white font-bold tracking-wider uppercase shadow-[0_0_15px_rgba(0,242,255,0.3)] transition flex items-center gap-1.5"
-            title="Download .wav audio file"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>WAV</span>
-          </button>
+          {audioBase64 ? (
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="text-xs px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00f2ff] to-[#7000ff] hover:opacity-90 text-white font-bold tracking-wider uppercase shadow-[0_0_15px_rgba(0,242,255,0.3)] transition flex items-center gap-1.5"
+              title="Download .wav audio file"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>WAV</span>
+            </button>
+          ) : null}
         </div>
       </div>
 

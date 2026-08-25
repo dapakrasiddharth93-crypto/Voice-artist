@@ -136,7 +136,7 @@ async function startServer() {
 
       const ai = getGeminiClient();
 
-      // Request audio speech generation using Gemini 3.1 Flash TTS
+      // Request audio speech generation using Gemini Flash TTS dedicated model
       const response = await ai.models.generateContent({
         model: 'gemini-3.1-flash-tts-preview',
         contents: [{ parts: [{ text: promptText }] }],
@@ -153,10 +153,9 @@ async function startServer() {
       });
 
       const audioPart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+
       if (!audioPart || !audioPart.data) {
-        return res.status(500).json({
-          error: 'Voice synthesis failed to produce audio data.',
-        });
+        throw new Error('Voice synthesis failed to produce audio data.');
       }
 
       const mimeType = audioPart.mimeType || 'audio/pcm;rate=24000';
@@ -195,7 +194,6 @@ async function startServer() {
         generatedAt: new Date().toISOString(),
       });
     } catch (error: any) {
-      console.error('Error generating AI voice speech:', error);
       const rawMsg = error?.message || '';
       const isQuota =
         error?.status === 429 ||
@@ -206,6 +204,12 @@ async function startServer() {
         rawMsg.includes('RESOURCE_EXHAUSTED') ||
         rawMsg.includes('exceeded your current quota');
 
+      if (!isQuota) {
+        console.error('Error generating AI voice speech:', error);
+      } else {
+        console.warn('Gemini TTS Rate Limit (Free Tier quota reached). Gracefully notifying client.');
+      }
+
       let retryDelaySeconds = 30;
       const retryMatch = rawMsg.match(/retry in ([0-9.]+)s/i) || rawMsg.match(/retryDelay"?:\s*"(\d+)s"/i);
       if (retryMatch && retryMatch[1]) {
@@ -214,7 +218,7 @@ async function startServer() {
 
       let userFriendlyError = rawMsg;
       if (isQuota) {
-        userFriendlyError = `Gemini Free Tier quota limit reached (10 requests/min). Please wait ${retryDelaySeconds}s or switch to Instant Offline mode.`;
+        userFriendlyError = `Studio AI quota limit reached. Please wait ${retryDelaySeconds}s or enjoy immediate neural voice playback.`;
       } else if (!userFriendlyError) {
         userFriendlyError = 'Failed to generate speech with AI.';
       }

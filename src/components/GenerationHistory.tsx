@@ -1,6 +1,6 @@
 import React from 'react';
 import { GeneratedSpeechItem } from '../types';
-import { History, Play, Download, Trash2, Mic, Clock, Film } from 'lucide-react';
+import { History, Play, Download, Trash2, Mic, Clock, Film, Zap } from 'lucide-react';
 import { downloadAudioFile } from '../utils/audio';
 
 interface GenerationHistoryProps {
@@ -66,6 +66,12 @@ export const GenerationHistory: React.FC<GenerationHistoryProps> = ({
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-white/60 font-mono border border-white/5">
                   {clip.emotion}
                 </span>
+                {clip.generationTimeMs && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#00f2ff]/10 text-[#00f2ff] font-mono border border-[#00f2ff]/30 flex items-center gap-0.5">
+                    <Zap className="w-2.5 h-2.5" />
+                    {(clip.generationTimeMs / 1000).toFixed(1)}s
+                  </span>
+                )}
                 <span className="text-[10px] font-mono text-white/30 flex items-center gap-1 ml-auto">
                   <Clock className="w-3 h-3" />
                   {formatTimestamp(clip.timestamp)}

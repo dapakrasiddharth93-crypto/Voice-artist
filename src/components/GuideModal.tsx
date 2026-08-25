@@ -55,7 +55,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
+          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
             <div className="font-bold text-amber-300 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4" />
               <span>३. विराम चिह्नों (Punctuation) का प्रयोग</span>
@@ -65,13 +65,13 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
-            <div className="font-bold text-pink-300 flex items-center gap-1.5">
+          <div className="p-3.5 rounded-2xl bg-[#00f2ff]/10 border border-[#00f2ff]/20 space-y-1.5">
+            <div className="font-bold text-[#00f2ff] flex items-center gap-1.5">
               <Volume2 className="w-4 h-4" />
-              <span>४. डाउनलोड करें (Download & Share)</span>
+              <span>४. अल्ट्रा-फास्ट स्टूडियो एआई (Ultra-Fast Studio Voice)</span>
             </div>
-            <p className="text-white/60">
-              तैयार आवाज़ को आप तुरंत सुन सकते हैं और <strong>.WAV</strong> फ़ाइल के रूप में डाउनलोड करके अपने वीडियो, रील्स या पॉडकास्ट में इस्तेमाल कर सकते हैं।
+            <p className="text-white/70">
+              जैसे ही आप <strong>Generate Voice</strong> दबाते हैं, स्क्रीन पर लाइव सेकंड टाइमर (Live Generation Timer) दिखाई देता है और मात्र 2 से 3 सेकंड में आपकी अल्ट्रा-नेचुरल 24kHz HD आवाज़ तैयार हो जाती है।
             </p>
           </div>
         </div>

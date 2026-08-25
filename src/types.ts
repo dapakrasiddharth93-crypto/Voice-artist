@@ -48,11 +48,12 @@ export interface GeneratedSpeechItem {
   voiceId: string;
   voiceName: string;
   emotion: EmotionTone;
-  engine: 'gemini' | 'browser';
+  engine?: 'gemini';
   audioUrl?: string;
   audioBase64?: string;
   timestamp: number;
   duration?: number;
+  generationTimeMs?: number;
   isCustomVoice?: boolean;
 }
 

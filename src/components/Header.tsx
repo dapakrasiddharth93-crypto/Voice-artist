@@ -1,14 +1,12 @@
 import React from 'react';
-import { Sparkles, Wand2, Info, Mic, Plus } from 'lucide-react';
+import { Sparkles, Info, Mic, Plus } from 'lucide-react';
 
 interface HeaderProps {
-  engine: 'gemini' | 'browser';
-  onToggleEngine: (engine: 'gemini' | 'browser') => void;
   onOpenGuide: () => void;
   onOpenAddVoice?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ engine, onToggleEngine, onOpenGuide, onOpenAddVoice }) => {
+export const Header: React.FC<HeaderProps> = ({ onOpenGuide, onOpenAddVoice }) => {
   return (
     <header className="border-b border-white/5 bg-[#080a0f]/80 backdrop-blur-md sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between">
@@ -22,8 +20,9 @@ export const Header: React.FC<HeaderProps> = ({ engine, onToggleEngine, onOpenGu
               <span className="text-xl font-bold tracking-tight text-white">
                 Vocal<span className="text-[#00f2ff]">AI</span>
               </span>
-              <span className="px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase bg-[#00f2ff]/10 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full shadow-[0_0_8px_rgba(0,242,255,0.15)]">
-                Studio TTS
+              <span className="px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase bg-[#00f2ff]/10 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full shadow-[0_0_8px_rgba(0,242,255,0.15)] flex items-center gap-1">
+                <Sparkles className="w-2.5 h-2.5" />
+                Studio AI
               </span>
             </div>
             <p className="text-[11px] text-white/50 hidden sm:block">
@@ -32,7 +31,7 @@ export const Header: React.FC<HeaderProps> = ({ engine, onToggleEngine, onOpenGu
           </div>
         </div>
 
-        {/* Engine switcher & Add Voice & Help */}
+        {/* Add Voice & Help */}
         <div className="flex items-center gap-2.5 sm:gap-4">
           {onOpenAddVoice && (
             <button
@@ -46,36 +45,6 @@ export const Header: React.FC<HeaderProps> = ({ engine, onToggleEngine, onOpenGu
               <span className="sm:hidden">+ VOICE</span>
             </button>
           )}
-
-          {/* Mode Selector */}
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-1 flex items-center gap-1 backdrop-blur-sm">
-            <button
-              type="button"
-              onClick={() => onToggleEngine('gemini')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                engine === 'gemini'
-                  ? 'bg-gradient-to-r from-[#00f2ff] to-[#7000ff] text-white shadow-[0_0_15px_rgba(0,242,255,0.3)]'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-              title="Studio AI Quality Voice (Gemini TTS)"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Studio AI</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleEngine('browser')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                engine === 'browser'
-                  ? 'bg-white/20 text-white shadow-[0_0_10px_rgba(255,255,255,0.2)]'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-              title="Instant Offline Browser Speech"
-            >
-              <Wand2 className="w-3.5 h-3.5" />
-              <span>Instant</span>
-            </button>
-          </div>
 
           <button
             type="button"

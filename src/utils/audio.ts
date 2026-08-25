@@ -1,5 +1,14 @@
 // Audio utility helper for handling AI voice playback, WAV blobs, and browser Web Speech API
 
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  cachedVoices = window.speechSynthesis.getVoices();
+  window.speechSynthesis.onvoiceschanged = () => {
+    cachedVoices = window.speechSynthesis.getVoices();
+  };
+}
+
 export function base64ToBlobUrl(base64: string, mimeType = 'audio/wav'): string {
   const binaryString = window.atob(base64);
   const len = binaryString.length;
@@ -12,6 +21,7 @@ export function base64ToBlobUrl(base64: string, mimeType = 'audio/wav'): string 
 }
 
 export function downloadAudioFile(base64: string, filename = 'ai-voice-speech.wav') {
+  if (!base64) return;
   const url = base64ToBlobUrl(base64, 'audio/wav');
   const a = document.createElement('a');
   a.style.display = 'none';
@@ -27,8 +37,11 @@ export function downloadAudioFile(base64: string, filename = 'ai-voice-speech.wa
 
 // Browser Web Speech API fallback with robust voice detection
 export function getBestBrowserVoice(text: string, preferredVoiceName?: string): SpeechSynthesisVoice | null {
-  if (!('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices().length > 0
+    ? window.speechSynthesis.getVoices()
+    : cachedVoices;
+
   if (!voices || voices.length === 0) return null;
 
   // 1. If preferred voice name specified
@@ -79,11 +92,18 @@ export function speakWithBrowserSpeech(
     onError?: (err: any) => void;
   } = {}
 ) {
-  if (!('speechSynthesis' in window)) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     throw new Error('Speech synthesis is not supported in this browser.');
   }
 
-  window.speechSynthesis.cancel();
+  try {
+    window.speechSynthesis.cancel();
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+  } catch (e) {
+    // Ignore cancel cleanup errors
+  }
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = Math.max(0.5, Math.min(2.0, options.rate || 1.0));
@@ -94,21 +114,43 @@ export function speakWithBrowserSpeech(
     utterance.voice = bestVoice;
   }
 
-  if (options.onStart) {
-    utterance.onstart = options.onStart;
-  }
-  if (options.onEnd) {
-    utterance.onend = options.onEnd;
-  }
-  if (options.onError) {
-    utterance.onerror = options.onError;
-  }
+  utterance.onstart = () => {
+    if (options.onStart) options.onStart();
+  };
 
-  window.speechSynthesis.speak(utterance);
+  utterance.onend = () => {
+    if (options.onEnd) options.onEnd();
+  };
+
+  utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+    if (event.error === 'canceled' || event.error === 'interrupted') {
+      return;
+    }
+    console.warn('Speech synthesis non-fatal event:', event.error || 'general');
+    if (options.onError) {
+      options.onError(new Error(`Browser speech: ${event.error || 'unavailable'}`));
+    }
+  };
+
+  // Immediate invoke with resume guard
+  setTimeout(() => {
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      window.speechSynthesis.speak(utterance);
+    } catch (e: any) {
+      console.warn('SpeechSynthesis speak invocation warning:', e);
+      if (options.onError) {
+        options.onError(e);
+      }
+    }
+  }, 20);
 }
 
 export function stopBrowserSpeech() {
-  if ('speechSynthesis' in window) {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
 }
+

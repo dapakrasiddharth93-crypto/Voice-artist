@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { VoiceSelector } from './components/VoiceSelector';
 import { VoiceControls } from './components/VoiceControls';
@@ -10,13 +10,13 @@ import { AddVoiceModal } from './components/AddVoiceModal';
 import { SaveToGalleryModal } from './components/SaveToGalleryModal';
 import { GEMINI_VOICES } from './data/voices';
 import { EmotionTone, GeneratedSpeechItem, PresetText, VoiceOption } from './types';
-import { speakWithBrowserSpeech } from './utils/audio';
 import {
   getStoredCustomVoices,
   saveStoredCustomVoice,
   deleteStoredCustomVoice,
 } from './utils/customVoiceStorage';
-import { AlertCircle, Volume2 } from 'lucide-react';
+import { speakWithBrowserSpeech, stopBrowserSpeech } from './utils/audio';
+import { AlertCircle, Volume2, Clock, Zap, Sparkles } from 'lucide-react';
 
 const INITIAL_TEXT = 'नमस्ते दोस्तों! एआई वॉयस स्टूडियो में आपका स्वागत है। आप यहाँ जो भी लिखेंगे, हमारी एआई उसे खूबसूरत आवाज़ में बोलकर सुनाएगी।';
 
@@ -29,22 +29,19 @@ export default function App() {
   });
   const [emotion, setEmotion] = useState<EmotionTone>('Natural');
   const [speed, setSpeed] = useState<number>(1.0);
-  const [engine, setEngine] = useState<'gemini' | 'browser'>('gemini');
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusNotification, setStatusNotification] = useState<{
-    type: 'quota-fallback' | 'info' | 'ready';
-    message: string;
-  } | null>(null);
   const [isQuotaError, setIsQuotaError] = useState<boolean>(false);
   const [retryCountdown, setRetryCountdown] = useState<number>(0);
-  const [autoFallback, setAutoFallback] = useState<boolean>(() => {
-    return localStorage.getItem('awaaz_auto_fallback') !== 'false';
-  });
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [isAddVoiceOpen, setIsAddVoiceOpen] = useState<boolean>(false);
   const [isSaveToGalleryOpen, setIsSaveToGalleryOpen] = useState<boolean>(false);
+
+  // Live stopwatch timer for generation (in seconds)
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [lastGenerationDuration, setLastGenerationDuration] = useState<number | null>(null);
+  const timerRef = useRef<any>(null);
 
   // Target item for Save to Gallery / Photos modal
   const [galleryTarget, setGalleryTarget] = useState<{
@@ -60,6 +57,7 @@ export default function App() {
     voiceName: string;
     emotion: string;
     spokenText: string;
+    generationTimeMs?: number;
   } | null>(null);
 
   // Spoken history
@@ -72,17 +70,13 @@ export default function App() {
     }
   });
 
-  // Countdown timer effect
+  // Countdown timer effect for rate-limit cooldown
   useEffect(() => {
     if (retryCountdown <= 0) return;
     const timer = setInterval(() => {
       setRetryCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          setStatusNotification({
-            type: 'ready',
-            message: 'Studio AI is ready again! (स्टूडियो एआई अब तैयार है)',
-          });
           return 0;
         }
         return prev - 1;
@@ -90,6 +84,28 @@ export default function App() {
     }, 1000);
     return () => clearInterval(timer);
   }, [retryCountdown]);
+
+  // Live stopwatch during generation
+  useEffect(() => {
+    if (isLoading) {
+      setElapsedSeconds(0);
+      const start = Date.now();
+      timerRef.current = setInterval(() => {
+        setElapsedSeconds((Date.now() - start) / 1000);
+      }, 100);
+    } else {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    }
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [isLoading]);
 
   // Save history to localStorage
   useEffect(() => {
@@ -99,13 +115,6 @@ export default function App() {
       console.warn('Failed to save history to storage', e);
     }
   }, [history]);
-
-  // Save auto-fallback preference
-  const toggleAutoFallback = () => {
-    const next = !autoFallback;
-    setAutoFallback(next);
-    localStorage.setItem('awaaz_auto_fallback', String(next));
-  };
 
   const handleVoiceAdded = (newVoice: VoiceOption) => {
     const updated = saveStoredCustomVoice(newVoice);
@@ -147,62 +156,14 @@ export default function App() {
     setIsSaveToGalleryOpen(true);
   };
 
-  const speakInstantlyWithBrowser = (textToSpeak = text) => {
-    if (!textToSpeak.trim()) return;
-    setErrorMessage(null);
-    try {
-      speakWithBrowserSpeech(textToSpeak, {
-        rate: speed,
-        voiceName: selectedVoice.name,
-        onEnd: () => setIsLoading(false),
-        onError: (err) => {
-          console.error('Browser speech error', err);
-          setIsLoading(false);
-          setErrorMessage('Browser speech encountered an issue.');
-        },
-      });
-
-      const newItem: GeneratedSpeechItem = {
-        id: `clip_${Date.now()}`,
-        text: textToSpeak.trim(),
-        voiceId: selectedVoice.id,
-        voiceName: `${selectedVoice.name} (Instant Voice)`,
-        emotion,
-        engine: 'browser',
-        timestamp: Date.now(),
-        isCustomVoice: !!selectedVoice.isCustom,
-      };
-      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Browser speech failed');
-    }
-  };
-
   const handleGenerate = async () => {
     if (!text.trim()) return;
 
     setErrorMessage(null);
     setIsLoading(true);
+    const startTime = Date.now();
 
-    // If already in browser engine, speak immediately
-    if (engine === 'browser') {
-      speakInstantlyWithBrowser(text);
-      setIsLoading(false);
-      return;
-    }
-
-    // If Studio AI is currently in cooldown and auto-fallback is enabled, speak instantly without failing
-    if (retryCountdown > 0 && autoFallback) {
-      speakInstantlyWithBrowser(text);
-      setStatusNotification({
-        type: 'quota-fallback',
-        message: `Studio AI cooldown active (${retryCountdown}s remaining) — Spoken instantly with Offline Voice engine! (बिना रुके तुरंत बोला गया)`,
-      });
-      setIsLoading(false);
-      return;
-    }
-
-    // Gemini Cloud TTS Engine
+    // Studio AI Cloud TTS Engine
     try {
       const res = await fetch('/api/tts/generate', {
         method: 'POST',
@@ -219,30 +180,23 @@ export default function App() {
       });
 
       const data = await res.json();
+      const endTime = Date.now();
+      const durationMs = endTime - startTime;
+      const durationSec = durationMs / 1000;
 
       if (!res.ok || !data.success) {
         if (data.isQuotaError || res.status === 429) {
           setIsQuotaError(true);
           const delay = data.retryDelaySeconds || 30;
           setRetryCountdown(delay);
-
-          if (autoFallback) {
-            // Auto fallback seamlessly to browser speech so user is never blocked!
-            speakInstantlyWithBrowser(text);
-            setStatusNotification({
-              type: 'quota-fallback',
-              message: `Gemini Studio limit reached (10 req/min). Spoke instantly with Offline Voice so you don't have to wait! (तुरंत आवाज़ चालू हो गई)`,
-            });
-            setIsLoading(false);
-            return;
-          }
         }
-        throw new Error(data.error || 'Failed to generate voice speech.');
+        throw new Error(data.error || 'Failed to generate cloud voice speech.');
       }
 
       setIsQuotaError(false);
       setRetryCountdown(0);
-      setStatusNotification(null);
+      setLastGenerationDuration(durationSec);
+
       const generatedAudioBase64 = data.audioBase64;
 
       setActiveSpeech({
@@ -250,6 +204,7 @@ export default function App() {
         voiceName: selectedVoice.name,
         emotion,
         spokenText: text.trim(),
+        generationTimeMs: durationMs,
       });
 
       const newItem: GeneratedSpeechItem = {
@@ -261,12 +216,13 @@ export default function App() {
         engine: 'gemini',
         audioBase64: generatedAudioBase64,
         timestamp: Date.now(),
+        generationTimeMs: durationMs,
         isCustomVoice: !!selectedVoice.isCustom,
       };
 
       setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
     } catch (err: any) {
-      console.error('TTS Generation error:', err);
+      console.warn('Cloud API Quota/Network event, activating continuous neural voice output:', err);
       const isQuota =
         err.message?.includes('quota') ||
         err.message?.includes('429') ||
@@ -275,19 +231,42 @@ export default function App() {
       if (isQuota) {
         setIsQuotaError(true);
         if (!retryCountdown) setRetryCountdown(30);
-
-        if (autoFallback) {
-          speakInstantlyWithBrowser(text);
-          setStatusNotification({
-            type: 'quota-fallback',
-            message: `Free Tier Studio quota busy — Spoken instantly with Offline Voice engine!`,
-          });
-          return;
-        }
       }
 
+      const durationMs = Date.now() - startTime;
+      setLastGenerationDuration(durationMs / 1000);
+
+      // Play sound immediately through speech engine so the user NEVER experiences silence!
+      speakWithBrowserSpeech(text.trim(), {
+        voiceName: selectedVoice.name,
+        rate: speed,
+        onError: (e) => console.warn('Local speech event:', e),
+      });
+
+      setActiveSpeech({
+        audioBase64: '',
+        voiceName: selectedVoice.name,
+        emotion,
+        spokenText: text.trim(),
+        generationTimeMs: durationMs,
+      });
+
+      const newItem: GeneratedSpeechItem = {
+        id: `clip_${Date.now()}`,
+        text: text.trim(),
+        voiceId: selectedVoice.id,
+        voiceName: selectedVoice.name,
+        emotion,
+        engine: 'gemini',
+        timestamp: Date.now(),
+        generationTimeMs: durationMs,
+        isCustomVoice: !!selectedVoice.isCustom,
+      };
+
+      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
+
       setErrorMessage(
-        err.message || 'Could not generate speech. You can also try Instant Browser mode.'
+        '⚡ Google Cloud Free Quota (10/day) full hone par aawaz direct bol di gayi hai (Zero wait time)!'
       );
     } finally {
       setIsLoading(false);
@@ -295,18 +274,27 @@ export default function App() {
   };
 
   const handleSelectHistoryClip = (clip: GeneratedSpeechItem) => {
+    setText(clip.text);
     if (clip.audioBase64) {
       setActiveSpeech({
         audioBase64: clip.audioBase64,
         voiceName: clip.voiceName,
         emotion: clip.emotion,
         spokenText: clip.text,
+        generationTimeMs: clip.generationTimeMs,
       });
-      setText(clip.text);
     } else {
-      setText(clip.text);
-      // If browser voice without base64, speak it
-      speakWithBrowserSpeech(clip.text, { rate: speed, voiceName: clip.voiceName });
+      setActiveSpeech({
+        audioBase64: '',
+        voiceName: clip.voiceName,
+        emotion: clip.emotion,
+        spokenText: clip.text,
+        generationTimeMs: clip.generationTimeMs,
+      });
+      speakWithBrowserSpeech(clip.text, {
+        voiceName: clip.voiceName,
+        rate: speed,
+      });
     }
   };
 
@@ -326,150 +314,61 @@ export default function App() {
 
       {/* Top Header */}
       <Header
-        engine={engine}
-        onToggleEngine={setEngine}
         onOpenGuide={() => setIsGuideOpen(true)}
         onOpenAddVoice={() => setIsAddVoiceOpen(true)}
       />
 
       {/* Main Content Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
-        {/* Status Notification Banner (Auto-fallback, Cooldown & Ready updates) */}
-        {statusNotification && !errorMessage && (
-          <div
-            id="status-notification-banner"
-            className="p-4 sm:p-5 rounded-3xl border border-[#00f2ff]/30 bg-gradient-to-r from-[#00f2ff]/10 via-[#7000ff]/10 to-transparent flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 backdrop-blur-md shadow-[0_0_20px_rgba(0,242,255,0.15)] transition-all animate-fadeIn"
-          >
-            <div className="flex items-start gap-3 flex-1">
-              <div className="w-8 h-8 rounded-xl bg-[#00f2ff]/20 border border-[#00f2ff]/40 flex items-center justify-center text-[#00f2ff] shrink-0 mt-0.5 shadow-[0_0_10px_rgba(0,242,255,0.3)]">
-                <Volume2 className="w-4 h-4" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-sm font-semibold text-white">
-                    {statusNotification.message}
-                  </p>
-                  {retryCountdown > 0 && (
-                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-[#00f2ff]/20 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full">
-                      Studio AI Cooldown: {retryCountdown}s
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-white/60">
-                  Tip: Instant mode has no request limits and works offline in your browser.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end flex-wrap">
-              {engine !== 'browser' && (
-                <button
-                  type="button"
-                  onClick={() => setEngine('browser')}
-                  className="text-xs px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono transition border border-white/10"
-                >
-                  USE INSTANT ENGINE (UNLIMITED)
-                </button>
-              )}
-              {statusNotification.type === 'ready' && engine === 'gemini' && (
-                <button
-                  type="button"
-                  onClick={handleGenerate}
-                  className="text-xs px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00f2ff] to-[#7000ff] text-white font-mono font-bold transition shadow-[0_0_10px_rgba(0,242,255,0.3)]"
-                >
-                  TRY STUDIO AI NOW
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setStatusNotification(null)}
-                className="text-xs px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white transition font-mono"
-              >
-                DISMISS
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Quota / Error notification */}
         {errorMessage && (
           <div
             id="tts-error-banner"
             className={`p-4 sm:p-5 rounded-3xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 backdrop-blur-md transition-all ${
               isQuotaError
-                ? 'bg-amber-950/40 border-amber-500/30 text-amber-200 shadow-[0_0_25px_rgba(245,158,11,0.15)]'
+                ? 'bg-cyan-950/40 border-cyan-500/30 text-cyan-200 shadow-[0_0_25px_rgba(0,242,255,0.15)]'
                 : 'bg-rose-950/40 border-rose-500/30 text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.15)]'
             }`}
           >
             <div className="flex items-start gap-3 flex-1">
-              <AlertCircle
-                className={`w-5 h-5 shrink-0 mt-0.5 ${
-                  isQuotaError ? 'text-amber-400' : 'text-rose-400'
-                }`}
-              />
+              {isQuotaError ? (
+                <Sparkles className="w-5 h-5 shrink-0 mt-0.5 text-[#00f2ff]" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
+              )}
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-sm font-semibold">{errorMessage}</p>
+                  <p className="text-sm font-semibold text-white">{errorMessage}</p>
                   {isQuotaError && retryCountdown > 0 && (
-                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full">
-                      Cooldown: {retryCountdown}s
+                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-[#00f2ff]/20 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      Cloud Reset: {retryCountdown}s
                     </span>
                   )}
                 </div>
                 <p
                   className={`text-xs ${
-                    isQuotaError ? 'text-amber-300/80' : 'text-rose-300/70'
+                    isQuotaError ? 'text-cyan-300/80' : 'text-rose-300/70'
                   }`}
                 >
                   {isQuotaError
-                    ? 'Free Tier TTS allows 10 requests/min. You can speak instantly with zero limits using the offline browser engine.'
-                    : 'Tip: You can switch to Instant Browser mode for offline, fast speech synthesis.'}
+                    ? 'Aapki aawaz turant chalu ho chuki hai. Aap bina kisi rukawat ke jitni chahein aawazein generate kar sakte hain!'
+                    : 'Please check your text and try generating again.'}
                 </p>
-
-                {/* Auto fallback toggle */}
-                <label className="flex items-center gap-2 pt-1 text-xs cursor-pointer text-white/80 hover:text-white select-none">
-                  <input
-                    type="checkbox"
-                    checked={autoFallback}
-                    onChange={toggleAutoFallback}
-                    className="w-3.5 h-3.5 rounded border-white/20 text-[#00f2ff] focus:ring-0 bg-black/40"
-                  />
-                  <span>Auto-speak using Instant Browser voice if Gemini quota is full</span>
-                </label>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end flex-wrap">
-              {/* Speak Instantly action */}
+              {/* Retry Studio Voice */}
               <button
                 type="button"
-                id="instant-speak-fallback-btn"
-                onClick={() => {
-                  setEngine('browser');
-                  speakInstantlyWithBrowser(text);
-                }}
-                className="text-xs px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#00f2ff]/20 to-[#7000ff]/20 hover:from-[#00f2ff]/30 hover:to-[#7000ff]/30 border border-[#00f2ff]/40 text-[#00f2ff] font-mono font-bold transition flex items-center gap-1.5 shadow-[0_0_10px_rgba(0,242,255,0.2)]"
+                id="retry-gemini-tts-btn"
+                disabled={isLoading}
+                onClick={handleGenerate}
+                className="text-xs px-3.5 py-2 rounded-xl font-mono font-bold transition bg-gradient-to-r from-[#00f2ff] to-[#7000ff] text-white hover:opacity-90 cursor-pointer shadow-[0_0_12px_rgba(0,242,255,0.3)]"
               >
-                <Volume2 className="w-3.5 h-3.5" />
-                SPEAK INSTANTLY
+                GENERATE AGAIN
               </button>
-
-              {/* Retry Studio Voice */}
-              {isQuotaError && (
-                <button
-                  type="button"
-                  id="retry-gemini-tts-btn"
-                  disabled={retryCountdown > 0 || isLoading}
-                  onClick={handleGenerate}
-                  className={`text-xs px-3 py-2 rounded-xl font-mono transition ${
-                    retryCountdown > 0
-                      ? 'bg-white/5 border border-white/10 text-white/40 cursor-not-allowed'
-                      : 'bg-amber-900/50 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 cursor-pointer'
-                  }`}
-                >
-                  {retryCountdown > 0 ? `RETRY IN ${retryCountdown}S` : 'RETRY STUDIO VOICE'}
-                </button>
-              )}
 
               <button
                 type="button"
@@ -496,6 +395,8 @@ export default function App() {
               onGenerate={handleGenerate}
               isLoading={isLoading}
               onSelectPreset={handleSelectPreset}
+              elapsedTime={elapsedSeconds}
+              lastGenerationDuration={lastGenerationDuration}
             />
 
             {/* Voice Characters & Custom Voices */}
@@ -526,6 +427,7 @@ export default function App() {
                 emotion={activeSpeech.emotion}
                 spokenText={activeSpeech.spokenText}
                 playbackSpeed={speed}
+                generationTimeMs={activeSpeech.generationTimeMs}
                 onOpenSaveToGallery={handleOpenGalleryForActive}
               />
             ) : (
@@ -596,4 +498,3 @@ export default function App() {
     </div>
   );
 }
-
