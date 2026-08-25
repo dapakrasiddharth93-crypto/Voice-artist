@@ -162,10 +162,35 @@ async function startServer() {
       });
     } catch (error: any) {
       console.error('Error generating AI voice speech:', error);
-      const errorMessage = error?.message || 'Failed to generate speech with AI.';
-      return res.status(500).json({
-        error: errorMessage,
-        code: error?.status || error?.code || 'TTS_ERROR',
+      const rawMsg = error?.message || '';
+      const isQuota =
+        error?.status === 429 ||
+        error?.code === 429 ||
+        error?.status === 'RESOURCE_EXHAUSTED' ||
+        rawMsg.includes('429') ||
+        rawMsg.includes('quota') ||
+        rawMsg.includes('RESOURCE_EXHAUSTED') ||
+        rawMsg.includes('exceeded your current quota');
+
+      let retryDelaySeconds = 30;
+      const retryMatch = rawMsg.match(/retry in ([0-9.]+)s/i) || rawMsg.match(/retryDelay"?:\s*"(\d+)s"/i);
+      if (retryMatch && retryMatch[1]) {
+        retryDelaySeconds = Math.ceil(parseFloat(retryMatch[1]));
+      }
+
+      let userFriendlyError = rawMsg;
+      if (isQuota) {
+        userFriendlyError = `Gemini Free Tier quota limit reached (10 requests/min). Please wait ${retryDelaySeconds}s or switch to Instant Offline mode.`;
+      } else if (!userFriendlyError) {
+        userFriendlyError = 'Failed to generate speech with AI.';
+      }
+
+      return res.status(isQuota ? 429 : 500).json({
+        success: false,
+        error: userFriendlyError,
+        isQuotaError: isQuota,
+        retryDelaySeconds: isQuota ? retryDelaySeconds : undefined,
+        code: error?.status || error?.code || (isQuota ? 429 : 'TTS_ERROR'),
       });
     }
   });
