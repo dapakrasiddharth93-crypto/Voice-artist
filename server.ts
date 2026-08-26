@@ -221,56 +221,64 @@ async function startServer() {
         promptText = `Read ${directives.join(', ')}: ${cleanText}`;
       }
 
-      const ai = getGeminiClient();
+    const ai = getGeminiClient();
 
-      // Request audio speech generation using Gemini Flash TTS model with auto-retry
+      // Models to try for Audio generation in priority order
+      const candidateModels = [
+        'gemini-2.5-flash',
+        'gemini-3.1-flash-tts-preview',
+      ];
+
+      // Request audio speech generation using Gemini models with auto-retry and multi-model fallback
       let response: any = null;
       let lastError: any = null;
-      const MAX_RETRIES = 3;
 
-      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        try {
-          response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-tts-preview',
-            contents: [{ parts: [{ text: promptText }] }],
-            config: {
-              responseModalities: [Modality.AUDIO],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: chosenVoice,
+      for (const modelName of candidateModels) {
+        const MAX_RETRIES = 2;
+        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+          try {
+            response = await ai.models.generateContent({
+              model: modelName,
+              contents: [{ parts: [{ text: promptText }] }],
+              config: {
+                responseModalities: [Modality.AUDIO],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: chosenVoice,
+                    },
                   },
                 },
               },
-            },
-          });
-          if (response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
-            break; // Success!
-          }
-        } catch (attemptErr: any) {
-          lastError = attemptErr;
-          const errStr = String(attemptErr?.message || attemptErr || '');
-          const isRateLimit =
-            attemptErr?.status === 429 ||
-            attemptErr?.code === 429 ||
-            errStr.includes('429') ||
-            errStr.includes('RESOURCE_EXHAUSTED') ||
-            errStr.includes('quota');
-
-          if (isRateLimit && attempt < MAX_RETRIES) {
-            let backoffMs = attempt * 1500;
-            const retryMatch = errStr.match(/retry in ([0-9.]+)s/i) || errStr.match(/retryDelay"?:\s*"(\d+)s"/i);
-            if (retryMatch && retryMatch[1]) {
-              const sec = parseFloat(retryMatch[1]);
-              if (sec > 0 && sec <= 6) {
-                backoffMs = Math.ceil(sec * 1000) + 400;
-              }
+            });
+            if (response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
+              console.log(`[TTS Server] Successfully generated audio using model: ${modelName}`);
+              break; // Success with current model!
             }
-            console.log(`[TTS Server] Rate limit encountered, auto-retrying attempt ${attempt + 1}/${MAX_RETRIES} in ${backoffMs}ms...`);
-            await new Promise((resolve) => setTimeout(resolve, backoffMs));
-            continue;
+          } catch (attemptErr: any) {
+            lastError = attemptErr;
+            const errStr = String(attemptErr?.message || attemptErr || '');
+            const isRateLimit =
+              attemptErr?.status === 429 ||
+              attemptErr?.code === 429 ||
+              errStr.includes('429') ||
+              errStr.includes('RESOURCE_EXHAUSTED') ||
+              errStr.includes('quota');
+
+            console.warn(`[TTS Server] Model ${modelName} (attempt ${attempt}) error: ${errStr.slice(0, 120)}`);
+
+            if (isRateLimit && attempt < MAX_RETRIES) {
+              const backoffMs = attempt * 1200;
+              await new Promise((resolve) => setTimeout(resolve, backoffMs));
+              continue;
+            }
+            // Move to next fallback candidate model if rate limit occurs
+            break;
           }
-          throw attemptErr;
+        }
+
+        if (response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
+          break; // Found working audio!
         }
       }
 

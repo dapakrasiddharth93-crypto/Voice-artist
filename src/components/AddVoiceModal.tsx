@@ -528,9 +528,12 @@ export const AddVoiceModal: React.FC<AddVoiceModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs uppercase tracking-wider text-white/50 font-mono font-bold">
-                  Voice Style Notes (अंदाज़ / टोन निर्देश)
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs uppercase tracking-wider text-white/50 font-mono font-bold">
+                    Voice Style Notes (अंदाज़ / टोन निर्देश)
+                  </label>
+                  <span className="text-[10px] text-[#00f2ff]/80 font-mono">Quick Preset Tags:</span>
+                </div>
                 <input
                   type="text"
                   value={customStylePrompt}
@@ -538,16 +541,35 @@ export const AddVoiceModal: React.FC<AddVoiceModalProps> = ({
                   placeholder="e.g. Energetic Hindi YouTuber voice, clear and expressive"
                   className="w-full bg-white/5 border border-white/10 rounded-2xl p-3 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#00f2ff] transition"
                 />
+                {/* Quick style tags */}
+                <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                  {[
+                    { label: '🎙️ Reels Creator', prompt: 'Energetic Hindi Reels creator, fast-paced and upbeat' },
+                    { label: '📖 Storyteller', prompt: 'Calm and emotional Hindi storyteller, deep narrative cadence' },
+                    { label: '💼 News Anchor', prompt: 'Clear professional Hindi news presenter, articulate and confident' },
+                    { label: '🔥 Motivational', prompt: 'Powerful high-energy motivational voice, inspiring tone' },
+                    { label: '✨ ASMR Whisper', prompt: 'Gentle soft whisper tone, soothing and relaxing' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setCustomStylePrompt(preset.prompt)}
+                      className="text-[10px] px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#00f2ff]/20 hover:text-[#00f2ff] border border-white/10 text-white/70 transition font-mono"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Save Voice Profile Button */}
               <button
                 type="button"
                 onClick={handleSaveVoice}
-                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-[#00f2ff] to-[#7000ff] hover:opacity-90 text-white font-bold text-sm tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(0,242,255,0.3)] transition active:scale-95 cursor-pointer mt-2"
+                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-[#00f2ff] via-[#7000ff] to-[#00f2ff] bg-[length:200%_auto] hover:opacity-95 text-white font-bold text-sm tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(0,242,255,0.4)] transition active:scale-95 cursor-pointer mt-3"
               >
                 <Sparkles className="w-4 h-4 text-white" />
-                <span>Save & Use Custom Voice (आवाज़ सेव करें)</span>
+                <span>Save & Use Custom Voice (आवाज़ सेव करें व उपयोग करें)</span>
               </button>
             </div>
           </div>

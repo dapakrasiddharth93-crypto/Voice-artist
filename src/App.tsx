@@ -67,6 +67,7 @@ export default function App() {
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [isAddVoiceOpen, setIsAddVoiceOpen] = useState<boolean>(false);
   const [isSaveToGalleryOpen, setIsSaveToGalleryOpen] = useState<boolean>(false);
+  const [customVoiceNotice, setCustomVoiceNotice] = useState<string | null>(null);
 
   // Daily quota tracking state
   const [dailyUsageCount, setDailyUsageCount] = useState<number>(() => {
@@ -179,6 +180,11 @@ export default function App() {
     const updated = saveStoredCustomVoice(newVoice);
     setCustomVoices(updated);
     setSelectedVoice(newVoice);
+    setCustomVoiceNotice(`🎉 आपकी कस्टम आवाज़ "${newVoice.name}" सक्रिय है! अब नीचे जनरेट बटन दबाकर अपनी आवाज़ में स्पीच बनाएं।`);
+    // If text was default greeting, give it a custom test prompt
+    if (text === INITIAL_TEXT) {
+      setText(`नमस्ते! यह मेरी खुद की कस्टम AI आवाज़ है। अब आप यहाँ जो भी लिखेंगे, वह मेरी आवाज़ में बोलेगा।`);
+    }
   };
 
   const handleDeleteCustomVoice = (voiceId: string) => {
@@ -476,6 +482,28 @@ export default function App() {
 
       {/* Main Content Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
+        {/* Custom Voice Activated Banner */}
+        {customVoiceNotice && (
+          <div
+            id="custom-voice-active-banner"
+            className="p-4 sm:p-5 rounded-3xl border border-fuchsia-500/40 bg-gradient-to-r from-fuchsia-950/40 via-purple-950/30 to-[#00f2ff]/10 backdrop-blur-md flex items-center justify-between gap-3 text-fuchsia-200 shadow-[0_0_25px_rgba(217,70,239,0.15)] animate-in fade-in duration-300"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-fuchsia-500 to-indigo-600 flex items-center justify-center text-white shrink-0 shadow-sm">
+                <Mic className="w-4 h-4" />
+              </div>
+              <p className="text-sm font-semibold text-white">{customVoiceNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCustomVoiceNotice(null)}
+              className="text-xs px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono transition cursor-pointer"
+            >
+              DISMISS
+            </button>
+          </div>
+        )}
+
         {/* Error notification */}
         {errorMessage && (
           <div

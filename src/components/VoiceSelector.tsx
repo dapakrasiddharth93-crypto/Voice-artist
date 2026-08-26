@@ -241,6 +241,19 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({
 
         <button
           type="button"
+          onClick={() => setActiveCategory('custom')}
+          className={`px-3 py-1.5 rounded-xl font-medium whitespace-nowrap transition border flex items-center gap-1.5 cursor-pointer ${
+            activeCategory === 'custom'
+              ? 'bg-gradient-to-r from-fuchsia-500/25 to-cyan-500/25 text-fuchsia-300 border-fuchsia-500/40 shadow-[0_0_12px_rgba(217,70,239,0.2)]'
+              : 'bg-fuchsia-500/10 text-fuchsia-300/80 border-fuchsia-500/20 hover:text-fuchsia-300 hover:bg-fuchsia-500/20'
+          }`}
+        >
+          <Mic className="w-3.5 h-3.5 text-fuchsia-400" />
+          <span>🎙️ मेरी आवाज़ें ({customVoices.length})</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveCategory('trending')}
           className={`px-3 py-1.5 rounded-xl font-medium whitespace-nowrap transition border flex items-center gap-1.5 cursor-pointer ${
             activeCategory === 'trending'
@@ -287,24 +300,40 @@ export const VoiceSelector: React.FC<VoiceSelectorProps> = ({
         >
           💎 क्लासिक स्टूडियो
         </button>
-
-        {customVoices.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setActiveCategory('custom')}
-            className={`px-3 py-1.5 rounded-xl font-medium whitespace-nowrap transition border cursor-pointer ${
-              activeCategory === 'custom'
-                ? 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40 shadow-sm'
-                : 'bg-white/5 text-white/60 border-white/5 hover:text-white hover:bg-white/10'
-            }`}
-          >
-            👤 मेरी कस्टम आवाज़ें ({customVoices.length})
-          </button>
-        )}
       </div>
 
       {/* Voice Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {/* Quick Add Custom Voice Card */}
+        {onOpenAddVoice && (
+          <button
+            type="button"
+            onClick={onOpenAddVoice}
+            className="p-4 rounded-2xl border-2 border-dashed border-[#00f2ff]/40 hover:border-[#00f2ff] bg-gradient-to-br from-[#00f2ff]/10 via-[#7000ff]/10 to-transparent hover:bg-[#00f2ff]/15 transition-all text-left flex flex-col justify-between group cursor-pointer shadow-[0_0_20px_rgba(0,242,255,0.1)] min-h-[140px]"
+          >
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00f2ff] to-[#7000ff] flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform">
+                  <Mic className="w-5 h-5" />
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#00f2ff]/20 text-[#00f2ff] font-bold border border-[#00f2ff]/40">
+                  + CREATE VOICE
+                </span>
+              </div>
+              <h4 className="text-sm font-bold text-white group-hover:text-[#00f2ff] transition flex items-center gap-1.5">
+                अपनी आवाज़ बनाएं
+                <Sparkles className="w-3.5 h-3.5 text-[#00f2ff]" />
+              </h4>
+              <p className="text-xs text-white/70 mt-1 line-clamp-2">
+                माइक से 5 सेकंड बोलकर रिकॉर्ड करें या ऑडियो अपलोड करके अपनी कस्टम आवाज़ तैयार करें।
+              </p>
+            </div>
+            <div className="pt-2 text-[11px] font-mono font-bold text-[#00f2ff] flex items-center gap-1">
+              <span>अभी रिकॉर्ड करें</span>
+              <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+            </div>
+          </button>
+        )}
         {filteredVoices.map((voice) => {
           const isSelected = voice.id === selectedVoiceId;
           const isCustom = !!voice.isCustom;
