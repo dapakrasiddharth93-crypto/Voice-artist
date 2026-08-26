@@ -236,7 +236,7 @@ export const DailyQuotaTracker: React.FC<DailyQuotaTrackerProps> = ({
                 </p>
                 <p className="text-[11px] opacity-80 leading-relaxed">
                   {isExhausted
-                    ? 'AI Studio Free Tier प्रतिदिन 10 वॉयस जेनरेशन की अनुमति देता है। यह कोटा 24 घंटे में रीसेट हो जाता है।'
+                    ? 'AI Studio Free Tier प्रतिदिन 50 वॉयस जेनरेशन की अनुमति देता है। यह कोटा 24 घंटे में रीसेट हो जाता है।'
                     : 'आप नए टेक्स्ट के साथ Studio AI आवाज़ें बेझिझक जनरेट कर सकते हैं।'}
                 </p>
               </div>
