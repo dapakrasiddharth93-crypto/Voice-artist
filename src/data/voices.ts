@@ -84,7 +84,7 @@ export const GEMINI_VOICES: VoiceOption[] = [
     category: 'character',
     avatarColor: 'from-pink-500 via-rose-400 to-fuchsia-600',
     iconName: 'Gamepad2',
-    baseVoice: 'Aoede',
+    baseVoice: 'Kore',
     customStylePrompt: 'bubbly, upbeat anime VTuber style, playful pitch, enthusiastic and cute cadence',
   },
   {
@@ -211,6 +211,6 @@ export const GEMINI_VOICES: VoiceOption[] = [
     category: 'standard',
     avatarColor: 'from-rose-500 to-pink-600',
     iconName: 'Music',
-    baseVoice: 'Aoede',
+    baseVoice: 'Kore',
   },
 ];

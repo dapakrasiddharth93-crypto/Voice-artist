@@ -20,6 +20,26 @@ import {
 import { speakWithBrowserSpeech, stopBrowserSpeech, getVoiceTuning, base64ToBlobUrl } from './utils/audio';
 import { AlertCircle, Volume2, Clock, Zap, Sparkles, ShieldCheck } from 'lucide-react';
 
+const cleanClientErrorMessage = (msg: string): string => {
+  if (!msg) return 'वॉयस जनरेट करने में समस्या आई। कृपया पुनः प्रयास करें।';
+  let clean = msg;
+  if (clean.includes('"message":') || (clean.trim().startsWith('{') && clean.trim().endsWith('}'))) {
+    try {
+      const match = clean.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (parsed.error?.message) {
+          clean = parsed.error.message;
+        }
+      }
+    } catch {}
+  }
+  if (clean.includes('Developer instruction is not enabled')) {
+    return 'वॉयस निर्देश को मॉडल के अनुसार अपडेट कर दिया गया है। कृपया RETRY दबाएं।';
+  }
+  return clean;
+};
+
 const INITIAL_TEXT = 'नमस्ते दोस्तों! एआई वॉयस स्टूडियो में आपका स्वागत है। आप यहाँ जो भी लिखेंगे, हमारी एआई उसे खूबसूरत आवाज़ में बोलकर सुनाएगी।';
 
 const getTodayDateKey = () => {
@@ -279,9 +299,10 @@ export default function App() {
       const durationMs = Date.now() - startTime;
       setLastGenerationDuration(durationMs / 1000);
 
-      setErrorMessage(
+      const cleanedError = cleanClientErrorMessage(
         err.message || 'Studio AI वॉइस जनरेट करने में समस्या आई। कृपया पुनः प्रयास करें।'
       );
+      setErrorMessage(cleanedError);
     } finally {
       setIsLoading(false);
     }
@@ -405,6 +426,28 @@ export default function App() {
     setHistory((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const getCleanErrorMessage = (msg: string | null): string => {
+    if (!msg) return '';
+    if (msg.includes('Developer instruction is not enabled')) {
+      return 'वॉयस मॉडल निर्देश अपडेट हो गए हैं। कृपया RETRY पर क्लिक करें।';
+    }
+    if (msg.includes('quota') || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+      return `प्रति-मिनट अनुरोध सीमा (RPM Cooldown): कृपया ${retryCountdown || 25}s प्रतीक्षा करें या तत्काल प्लेबैक से सुनें।`;
+    }
+    if (msg.includes('{') && msg.includes('}')) {
+      try {
+        const parsed = JSON.parse(msg.slice(msg.indexOf('{'), msg.lastIndexOf('}') + 1));
+        if (parsed.error?.message) {
+          if (parsed.error.message.includes('Developer instruction')) {
+            return 'वॉयस मॉडल निर्देश अपडेट हो गए हैं। कृपया RETRY पर क्लिक करें।';
+          }
+          return parsed.error.message;
+        }
+      } catch {}
+    }
+    return msg;
+  };
+
   return (
     <div className="min-h-screen bg-[#05060a] text-white flex flex-col font-sans selection:bg-[#00f2ff] selection:text-black relative overflow-x-hidden">
       {/* Immersive ambient glow backdrops */}
@@ -436,7 +479,9 @@ export default function App() {
               <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-400" />
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-sm font-semibold text-white">{errorMessage}</p>
+                  <p className="text-sm font-semibold text-white">
+                    {getCleanErrorMessage(errorMessage)}
+                  </p>
                   {isQuotaError && retryCountdown > 0 && (
                     <span className="px-2 py-0.5 text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full flex items-center gap-1">
                       <Clock className="w-3 h-3" />
@@ -446,13 +491,24 @@ export default function App() {
                 </div>
                 <p className="text-xs text-white/70">
                   {isQuotaError
-                    ? 'कृपया कुछ सेकंड प्रतीक्षा करें या नीचे बटन दबाकर दोबारा जनरेट करें।'
-                    : 'कृपया अपना टेक्स्ट जांचें और पुनः प्रयास करें।'}
+                    ? 'कृपया कुछ सेकंड प्रतीक्षा करें या नीचे दिए गए "तत्काल सुनें" बटन से बिना इंतज़ार के सुनें।'
+                    : 'कृपया अपना टेक्स्ट जांचें और पुनः प्रयास करें या तत्काल प्लेबैक का उपयोग करें।'}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end flex-wrap">
+              {/* Instant Speech Fallback button */}
+              <button
+                type="button"
+                id="instant-speech-fallback-btn"
+                onClick={() => handleFreeSampleTest()}
+                className="text-xs px-3.5 py-2 rounded-xl font-mono font-bold transition bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 flex items-center gap-1.5 cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>⚡ तत्काल सुनें (Instant Voice)</span>
+              </button>
+
               {/* Retry Studio Voice */}
               <button
                 type="button"

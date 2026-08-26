@@ -46,6 +46,60 @@ function getCacheKey(text: string, voiceName: string, emotion: string, speed: nu
   return `${voiceName.toLowerCase()}_${emotion.toLowerCase()}_${speed}_${text.trim()}`;
 }
 
+// Helper to extract clean user-friendly error messages
+function extractCleanErrorMessage(error: any): { message: string; isQuota: boolean; retryDelaySeconds: number } {
+  let rawMsg = '';
+  if (typeof error === 'string') {
+    rawMsg = error;
+  } else if (error?.message) {
+    rawMsg = error.message;
+  } else {
+    rawMsg = String(error || '');
+  }
+
+  // Parse raw JSON error payload if returned by SDK
+  if (rawMsg.includes('"message":') || (rawMsg.trim().startsWith('{') && rawMsg.trim().endsWith('}'))) {
+    try {
+      const jsonMatch = rawMsg.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (parsed.error?.message) {
+          rawMsg = parsed.error.message;
+        }
+      }
+    } catch {}
+  }
+
+  const isQuota =
+    error?.status === 429 ||
+    error?.code === 429 ||
+    error?.status === 'RESOURCE_EXHAUSTED' ||
+    rawMsg.includes('429') ||
+    rawMsg.includes('quota') ||
+    rawMsg.includes('RESOURCE_EXHAUSTED') ||
+    rawMsg.includes('exceeded your current quota') ||
+    rawMsg.includes('Resource has been exhausted');
+
+  let retryDelaySeconds = 30;
+  const retryMatch = rawMsg.match(/retry in ([0-9.]+)s/i) || rawMsg.match(/retryDelay"?:\s*"(\d+)s"/i);
+  if (retryMatch && retryMatch[1]) {
+    retryDelaySeconds = Math.ceil(parseFloat(retryMatch[1]));
+  }
+
+  let cleanMsg = rawMsg;
+  if (isQuota) {
+    cleanMsg = `Studio AI quota limit reached. Please wait ${retryDelaySeconds}s or use Instant Neural Playback.`;
+  } else if (rawMsg.includes('Developer instruction is not enabled')) {
+    cleanMsg = 'Voice instruction parameter updated. Please retry generating speech.';
+  } else if (rawMsg.includes('API key') || rawMsg.includes('GEMINI_API_KEY')) {
+    cleanMsg = 'Gemini API key is required. Please check configuration in Settings.';
+  } else if (!cleanMsg) {
+    cleanMsg = 'Failed to generate speech with AI.';
+  }
+
+  return { message: cleanMsg, isQuota, retryDelaySeconds };
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -101,8 +155,8 @@ async function startServer() {
 
       const cleanText = text.trim();
 
-      // Resolve valid prebuilt voice name for Gemini TTS
-      const VALID_GEMINI_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Zephyr', 'Leda', 'Orus', 'Jupiter', 'Europa']);
+      // Resolve valid prebuilt voice name for Gemini Flash TTS (Puck, Charon, Kore, Fenrir, Zephyr)
+      const VALID_GEMINI_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
       let chosenVoice = 'Kore';
       if (baseVoice && VALID_GEMINI_VOICES.has(baseVoice)) {
         chosenVoice = baseVoice;
@@ -112,11 +166,8 @@ async function startServer() {
         const lower = `${baseVoice || ''} ${voiceName || ''}`.toLowerCase();
         if (lower.includes('puck') || lower.includes('reels') || lower.includes('viral')) chosenVoice = 'Puck';
         else if (lower.includes('charon') || lower.includes('sigma') || lower.includes('kahani') || lower.includes('shayar')) chosenVoice = 'Charon';
-        else if (lower.includes('aoede') || lower.includes('anime') || lower.includes('gamer')) chosenVoice = 'Aoede';
         else if (lower.includes('fenrir')) chosenVoice = 'Fenrir';
         else if (lower.includes('zephyr') || lower.includes('asmr') || lower.includes('whisper')) chosenVoice = 'Zephyr';
-        else if (lower.includes('leda')) chosenVoice = 'Leda';
-        else if (lower.includes('orus')) chosenVoice = 'Orus';
         else chosenVoice = 'Kore';
       }
 
@@ -136,30 +187,44 @@ async function startServer() {
         });
       }
 
-      // Build style & emotion system instruction
-      const styleDirectives: string[] = [];
+      // Build prompt for TTS with vocal style/emotion prefix if needed
+      const directives: string[] = [];
       if (isCustomVoice && customStylePrompt) {
-        styleDirectives.push(`Vocal style: ${customStylePrompt}`);
+        directives.push(customStylePrompt.trim());
       } else if (customStylePrompt) {
-        styleDirectives.push(`Tone: ${customStylePrompt}`);
-      }
-      if (emotion && emotion !== 'Natural') {
-        styleDirectives.push(`Emotion: ${emotion}`);
+        directives.push(customStylePrompt.trim());
       }
 
-      const systemInstruction = styleDirectives.length > 0
-        ? `You are an AI Voice Studio narrator. Speak clearly in Hindi and English. ${styleDirectives.join('. ')}. Read only the exact provided text with appropriate pacing and expression.`
-        : 'You are an AI Voice Studio narrator. Read the provided text with clear, expressive, and natural articulation in Hindi and English.';
+      if (emotion && emotion !== 'Natural') {
+        const emotionMap: Record<string, string> = {
+          Happy: 'cheerfully and happily',
+          Sad: 'sadly and emotionally',
+          Angry: 'angrily and intensely',
+          Excited: 'with high energy and excitement',
+          Whisper: 'in a gentle soft whisper',
+          Motivational: 'with powerful inspiration and deep motivation',
+          Suspense: 'with suspense and mystery',
+          Dramatic: 'with dramatic flair and emotion',
+          Formal: 'professionally and articulately',
+          Calm: 'calmly and soothingly',
+        };
+        const emotionDesc = emotionMap[emotion] || `${emotion.toLowerCase()} tone`;
+        directives.push(emotionDesc);
+      }
+
+      let promptText = cleanText;
+      if (directives.length > 0) {
+        promptText = `Read ${directives.join(', ')}: ${cleanText}`;
+      }
 
       const ai = getGeminiClient();
 
-      // Request audio speech generation using Gemini Flash TTS model
+      // Request audio speech generation using Gemini Flash TTS model (systemInstruction is not supported on TTS models)
       const response = await ai.models.generateContent({
         model: 'gemini-3.1-flash-tts-preview',
-        contents: [{ parts: [{ text: cleanText }] }],
+        contents: [{ parts: [{ text: promptText }] }],
         config: {
           responseModalities: [Modality.AUDIO],
-          systemInstruction,
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
@@ -212,15 +277,7 @@ async function startServer() {
         generatedAt: new Date().toISOString(),
       });
     } catch (error: any) {
-      const rawMsg = error?.message || '';
-      const isQuota =
-        error?.status === 429 ||
-        error?.code === 429 ||
-        error?.status === 'RESOURCE_EXHAUSTED' ||
-        rawMsg.includes('429') ||
-        rawMsg.includes('quota') ||
-        rawMsg.includes('RESOURCE_EXHAUSTED') ||
-        rawMsg.includes('exceeded your current quota');
+      const { message: cleanMsg, isQuota, retryDelaySeconds } = extractCleanErrorMessage(error);
 
       if (!isQuota) {
         console.error('Error generating AI voice speech:', error);
@@ -228,22 +285,9 @@ async function startServer() {
         console.warn('Gemini TTS Rate Limit (Free Tier quota reached). Gracefully notifying client.');
       }
 
-      let retryDelaySeconds = 30;
-      const retryMatch = rawMsg.match(/retry in ([0-9.]+)s/i) || rawMsg.match(/retryDelay"?:\s*"(\d+)s"/i);
-      if (retryMatch && retryMatch[1]) {
-        retryDelaySeconds = Math.ceil(parseFloat(retryMatch[1]));
-      }
-
-      let userFriendlyError = rawMsg;
-      if (isQuota) {
-        userFriendlyError = `Studio AI quota limit reached. Please wait ${retryDelaySeconds}s or enjoy immediate neural voice playback.`;
-      } else if (!userFriendlyError) {
-        userFriendlyError = 'Failed to generate speech with AI.';
-      }
-
       return res.status(isQuota ? 429 : 500).json({
         success: false,
-        error: userFriendlyError,
+        error: cleanMsg,
         isQuotaError: isQuota,
         retryDelaySeconds: isQuota ? retryDelaySeconds : undefined,
         code: error?.status || error?.code || (isQuota ? 429 : 'TTS_ERROR'),
