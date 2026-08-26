@@ -78,17 +78,21 @@ function extractCleanErrorMessage(error: any): { message: string; isQuota: boole
     rawMsg.includes('quota') ||
     rawMsg.includes('RESOURCE_EXHAUSTED') ||
     rawMsg.includes('exceeded your current quota') ||
-    rawMsg.includes('Resource has been exhausted');
+    rawMsg.includes('Resource has been exhausted') ||
+    rawMsg.includes('Too Many Requests');
 
-  let retryDelaySeconds = 30;
+  let retryDelaySeconds = 8;
   const retryMatch = rawMsg.match(/retry in ([0-9.]+)s/i) || rawMsg.match(/retryDelay"?:\s*"(\d+)s"/i);
   if (retryMatch && retryMatch[1]) {
-    retryDelaySeconds = Math.ceil(parseFloat(retryMatch[1]));
+    const sec = Math.ceil(parseFloat(retryMatch[1]));
+    if (sec > 0 && sec <= 60) {
+      retryDelaySeconds = sec;
+    }
   }
 
   let cleanMsg = rawMsg;
   if (isQuota) {
-    cleanMsg = `Studio AI quota limit reached. Please wait ${retryDelaySeconds}s or use Instant Neural Playback.`;
+    cleanMsg = `सर्वर व्यस्त है (High Traffic)। आपका दैनिक कोटा सुरक्षित है। कृपया ${retryDelaySeconds}s बाद पुनः प्रयास करें या 'तत्काल सुनें' का उपयोग करें।`;
   } else if (rawMsg.includes('Developer instruction is not enabled')) {
     cleanMsg = 'Voice instruction parameter updated. Please retry generating speech.';
   } else if (rawMsg.includes('API key') || rawMsg.includes('GEMINI_API_KEY')) {
@@ -219,23 +223,62 @@ async function startServer() {
 
       const ai = getGeminiClient();
 
-      // Request audio speech generation using Gemini Flash TTS model (systemInstruction is not supported on TTS models)
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-tts-preview',
-        contents: [{ parts: [{ text: promptText }] }],
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: chosenVoice,
+      // Request audio speech generation using Gemini Flash TTS model with auto-retry
+      let response: any = null;
+      let lastError: any = null;
+      const MAX_RETRIES = 3;
+
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          response = await ai.models.generateContent({
+            model: 'gemini-3.1-flash-tts-preview',
+            contents: [{ parts: [{ text: promptText }] }],
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: chosenVoice,
+                  },
+                },
               },
             },
-          },
-        },
-      });
+          });
+          if (response?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
+            break; // Success!
+          }
+        } catch (attemptErr: any) {
+          lastError = attemptErr;
+          const errStr = String(attemptErr?.message || attemptErr || '');
+          const isRateLimit =
+            attemptErr?.status === 429 ||
+            attemptErr?.code === 429 ||
+            errStr.includes('429') ||
+            errStr.includes('RESOURCE_EXHAUSTED') ||
+            errStr.includes('quota');
 
-      const audioPart = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          if (isRateLimit && attempt < MAX_RETRIES) {
+            let backoffMs = attempt * 1500;
+            const retryMatch = errStr.match(/retry in ([0-9.]+)s/i) || errStr.match(/retryDelay"?:\s*"(\d+)s"/i);
+            if (retryMatch && retryMatch[1]) {
+              const sec = parseFloat(retryMatch[1]);
+              if (sec > 0 && sec <= 6) {
+                backoffMs = Math.ceil(sec * 1000) + 400;
+              }
+            }
+            console.log(`[TTS Server] Rate limit encountered, auto-retrying attempt ${attempt + 1}/${MAX_RETRIES} in ${backoffMs}ms...`);
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+            continue;
+          }
+          throw attemptErr;
+        }
+      }
+
+      if (!response && lastError) {
+        throw lastError;
+      }
+
+      const audioPart = response?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
 
       if (!audioPart || !audioPart.data) {
         throw new Error('Voice synthesis failed to produce audio data.');

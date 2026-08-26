@@ -37,6 +37,9 @@ const cleanClientErrorMessage = (msg: string): string => {
   if (clean.includes('Developer instruction is not enabled')) {
     return 'वॉयस निर्देश को मॉडल के अनुसार अपडेट कर दिया गया है। कृपया RETRY दबाएं।';
   }
+  if (clean.includes('quota') || clean.includes('429') || clean.includes('RESOURCE_EXHAUSTED')) {
+    return 'सर्वर व्यस्त है (High Traffic): आपका दैनिक कोटा सुरक्षित है।';
+  }
   return clean;
 };
 
@@ -120,20 +123,26 @@ export default function App() {
     }
   });
 
-  // Countdown timer effect for rate-limit cooldown
+  // Countdown timer effect with automatic retry on cooldown finish
   useEffect(() => {
     if (retryCountdown <= 0) return;
     const timer = setInterval(() => {
       setRetryCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
+          // Auto trigger retry when cooldown finishes
+          if (!isLoading) {
+            setTimeout(() => {
+              handleGenerateVoice(text, selectedVoice, emotion);
+            }, 100);
+          }
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [retryCountdown]);
+  }, [retryCountdown, isLoading, text, selectedVoice, emotion]);
 
   // Live stopwatch during generation
   useEffect(() => {
@@ -431,8 +440,10 @@ export default function App() {
     if (msg.includes('Developer instruction is not enabled')) {
       return 'वॉयस मॉडल निर्देश अपडेट हो गए हैं। कृपया RETRY पर क्लिक करें।';
     }
-    if (msg.includes('quota') || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-      return `प्रति-मिनट अनुरोध सीमा (RPM Cooldown): कृपया ${retryCountdown || 25}s प्रतीक्षा करें या तत्काल प्लेबैक से सुनें।`;
+    if (msg.includes('quota') || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('High Traffic') || msg.includes('व्यस्त')) {
+      return retryCountdown > 0
+        ? `सर्वर पर ट्रैफ़िक अधिक है (दैनिक कोटा सुरक्षित है): ${retryCountdown}s में स्वतः रीट्राई होगा...`
+        : 'सर्वर व्यस्त है: आपका दैनिक कोटा सुरक्षित है। RETRY दबाएं।';
     }
     if (msg.includes('{') && msg.includes('}')) {
       try {

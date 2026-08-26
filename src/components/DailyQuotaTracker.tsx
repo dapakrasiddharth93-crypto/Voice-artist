@@ -17,7 +17,7 @@ interface DailyQuotaTrackerProps {
   onResetUsage?: () => void;
 }
 
-export const DAILY_QUOTA_LIMIT = 10;
+export const DAILY_QUOTA_LIMIT = 50;
 
 export const DailyQuotaTracker: React.FC<DailyQuotaTrackerProps> = ({
   usedCount,
