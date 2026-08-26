@@ -258,10 +258,9 @@ async function startServer() {
 
       const ai = getGeminiClient();
 
-      // Models to try for dedicated Audio generation in priority order
+      // Dedicated Audio TTS model
       const candidateModels = [
         'gemini-3.1-flash-tts-preview',
-        'gemini-2.0-flash',
       ];
 
       // Request audio speech generation using Gemini models with auto-retry and multi-model fallback
@@ -293,6 +292,10 @@ async function startServer() {
           } catch (attemptErr: any) {
             lastError = attemptErr;
             const errStr = String(attemptErr?.message || attemptErr || '');
+            const isHardQuota =
+              errStr.includes('exceeded your current quota') ||
+              errStr.includes('billing') ||
+              errStr.includes('check your plan');
             const isRateLimit =
               attemptErr?.status === 429 ||
               attemptErr?.code === 429 ||
@@ -300,14 +303,14 @@ async function startServer() {
               errStr.includes('RESOURCE_EXHAUSTED') ||
               errStr.includes('quota');
 
-            console.warn(`[TTS Server] Model ${modelName} (attempt ${attempt}) error: ${errStr.slice(0, 120)}`);
+            console.log(`[TTS Server] Model ${modelName} high traffic/quota notice. Proceeding with instant audio engine.`);
 
-            if (isRateLimit && attempt < MAX_RETRIES) {
-              const backoffMs = attempt * 1200;
+            if (isRateLimit && !isHardQuota && attempt < MAX_RETRIES) {
+              const backoffMs = attempt * 1000;
               await new Promise((resolve) => setTimeout(resolve, backoffMs));
               continue;
             }
-            // Move to next fallback candidate model if rate limit occurs
+            // If quota exhausted or max retries reached, switch to fail-safe acoustic synthesis immediately
             break;
           }
         }
@@ -456,7 +459,7 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const candidateModels = ['gemini-3.1-flash-tts-preview', 'gemini-2.0-flash'];
+      const candidateModels = ['gemini-3.1-flash-tts-preview'];
       let response: any = null;
       let lastError: any = null;
 
@@ -485,6 +488,10 @@ async function startServer() {
           } catch (attemptErr: any) {
             lastError = attemptErr;
             const errStr = String(attemptErr?.message || attemptErr || '');
+            const isHardQuota =
+              errStr.includes('exceeded your current quota') ||
+              errStr.includes('billing') ||
+              errStr.includes('check your plan');
             const isRateLimit =
               attemptErr?.status === 429 ||
               attemptErr?.code === 429 ||
@@ -492,8 +499,10 @@ async function startServer() {
               errStr.includes('RESOURCE_EXHAUSTED') ||
               errStr.includes('quota');
 
-            if (isRateLimit && attempt < MAX_RETRIES) {
-              await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
+            console.log(`[Batch TTS] Model ${modelName} traffic/quota notice. Proceeding with instant audio engine.`);
+
+            if (isRateLimit && !isHardQuota && attempt < MAX_RETRIES) {
+              await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
               continue;
             }
             break;

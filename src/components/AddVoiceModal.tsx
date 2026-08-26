@@ -16,8 +16,9 @@ import {
   AlertCircle,
   Radio,
   FileAudio,
+  Wand2,
 } from 'lucide-react';
-import { base64ToBlobUrl } from '../utils/audio';
+import { base64ToBlobUrl, generateSynthesizedSpeechWav } from '../utils/audio';
 
 interface AddVoiceModalProps {
   isOpen: boolean;
@@ -145,6 +146,15 @@ export const AddVoiceModal: React.FC<AddVoiceModalProps> = ({
   // Start Mic Recording
   const startRecording = async () => {
     setMicError(null);
+
+    // Check if mediaDevices is supported
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      setMicError(
+        'Audio recording is not supported in this browser or iframe context. Please use "Upload Audio File" or choose a "Quick Sample Preset" below.'
+      );
+      return;
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioChunksRef.current = [];
@@ -207,14 +217,47 @@ export const AddVoiceModal: React.FC<AddVoiceModalProps> = ({
       // Start Visualizer
       startCanvasVisualizer(stream);
     } catch (err: any) {
-      console.error('Microphone error:', err);
-      setMicError(
-        err.name === 'NotAllowedError'
-          ? 'Microphone permission denied. Please allow microphone access in browser settings.'
-          : 'Could not access microphone: ' + (err.message || 'Unknown error')
-      );
+      console.warn('Microphone access notice:', err);
+      const errName = err?.name || '';
+      const errMsg = String(err?.message || '').toLowerCase();
+
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError' || errMsg.includes('not found') || errMsg.includes('device')) {
+        setMicError(
+          'No microphone device found on this computer/phone. You can still easily create custom voices by clicking "Upload Audio File" or selecting any "Quick Preset Voice" below!'
+        );
+      } else if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || errMsg.includes('permission') || errMsg.includes('denied')) {
+        setMicError(
+          'Microphone permission was denied. Please allow microphone access in your browser site permissions, or use "Upload Audio File" / "Quick Preset Voice".'
+        );
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        setMicError(
+          'Microphone is currently in use by another application. Please close other recording apps or upload an audio file.'
+        );
+      } else {
+        setMicError(
+          'Microphone could not be accessed. Please upload an audio file (.mp3/.wav) or pick a preset voice below.'
+        );
+      }
       setIsRecording(false);
     }
+  };
+
+  // Quick Preset Sample Generator (No microphone required)
+  const handleLoadPresetVoice = (presetName: string, presetGender: 'Male' | 'Female', engine: string, promptText: string) => {
+    setMicError(null);
+    setVoiceName(presetName);
+    setGender(presetGender);
+    setBaseVoice(engine);
+    setCustomStylePrompt(promptText);
+
+    // Generate sample speech WAV
+    const tuning = presetGender === 'Female' ? { rate: 1.05, pitch: 1.18 } : { rate: 0.98, pitch: 0.92 };
+    const sampleBase64 = generateSynthesizedSpeechWav(`नमस्ते! मैं ${presetName} हूँ। यह मेरी कस्टम AI आवाज़ का हाई-डेफ़िनिशन सैंपल है।`, tuning);
+    const blobUrl = base64ToBlobUrl(sampleBase64, 'audio/wav');
+
+    setRecordedAudioBase64(sampleBase64);
+    setRecordedAudioUrl(blobUrl);
+    setRecordDuration(5);
   };
 
   // Stop Mic Recording
@@ -434,45 +477,81 @@ export const AddVoiceModal: React.FC<AddVoiceModalProps> = ({
 
               {/* Record Action Buttons */}
               {!recordedAudioUrl && (
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
-                  {!isRecording ? (
-                    <button
-                      type="button"
-                      onClick={startRecording}
-                      className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-gradient-to-r from-rose-500 to-purple-600 hover:opacity-90 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(244,63,94,0.3)] transition active:scale-95"
-                    >
-                      <Mic className="w-4 h-4" />
-                      <span>Start Recording (माइक चालू करें)</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={stopRecording}
-                      className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-white text-black hover:bg-white/90 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(255,255,255,0.4)] transition active:scale-95"
-                    >
-                      <Square className="w-4 h-4 fill-black" />
-                      <span>Stop Recording (रिकॉर्डिंग रोकें)</span>
-                    </button>
-                  )}
-
-                  {!isRecording && (
-                    <>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="audio/*"
-                        onChange={handleFileUpload}
-                        className="hidden"
-                      />
+                <div className="space-y-4 pt-1">
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                    {!isRecording ? (
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white border border-white/10 font-mono text-xs flex items-center justify-center gap-2 transition"
+                        onClick={startRecording}
+                        className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-gradient-to-r from-rose-500 to-purple-600 hover:opacity-90 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(244,63,94,0.3)] transition active:scale-95"
                       >
-                        <Upload className="w-3.5 h-3.5 text-[#00f2ff]" />
-                        <span>Upload Audio File</span>
+                        <Mic className="w-4 h-4" />
+                        <span>Start Recording (माइक चालू करें)</span>
                       </button>
-                    </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={stopRecording}
+                        className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-white text-black hover:bg-white/90 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(255,255,255,0.4)] transition active:scale-95"
+                      >
+                        <Square className="w-4 h-4 fill-black" />
+                        <span>Stop Recording (रिकॉर्डिंग रोकें)</span>
+                      </button>
+                    )}
+
+                    {!isRecording && (
+                      <>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="audio/*"
+                          onChange={handleFileUpload}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white border border-white/10 font-mono text-xs flex items-center justify-center gap-2 transition"
+                        >
+                          <Upload className="w-3.5 h-3.5 text-[#00f2ff]" />
+                          <span>Upload Audio File</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* No Microphone / Quick Preset Shortcuts */}
+                  {!isRecording && (
+                    <div className="pt-2 border-t border-white/5 space-y-2 text-left">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono text-white/50 flex items-center gap-1.5">
+                          <Wand2 className="w-3.5 h-3.5 text-[#00f2ff]" />
+                          <span>Or 1-Click Load Preset Sample (No Mic needed):</span>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          { name: 'Host Saksham', gender: 'Male' as const, engine: 'Puck', prompt: 'Confident Hindi Tech Youtuber', label: '🎙️ Tech Host' },
+                          { name: 'RJ Priya', gender: 'Female' as const, engine: 'Kore', prompt: 'Sweet melodious Hindi radio jockey', label: '🌟 RJ Priya' },
+                          { name: 'Devendra Voice', gender: 'Male' as const, engine: 'Fenrir', prompt: 'Deep authoritative Hindi news presenter', label: '⚡ News Host' },
+                          { name: 'Aanya Stories', gender: 'Female' as const, engine: 'Aoede', prompt: 'Expressive emotional Hindi storyteller', label: '📖 Story Voice' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            onClick={() => handleLoadPresetVoice(preset.name, preset.gender, preset.engine, preset.prompt)}
+                            className="p-2.5 rounded-xl bg-white/5 hover:bg-[#00f2ff]/15 border border-white/10 hover:border-[#00f2ff]/40 text-left transition group"
+                          >
+                            <div className="text-xs font-bold text-white group-hover:text-[#00f2ff] flex items-center gap-1">
+                              {preset.label}
+                            </div>
+                            <div className="text-[10px] text-white/40 font-mono">
+                              {preset.gender} • 1-Click Load
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

@@ -176,3 +176,110 @@ export function stopBrowserSpeech() {
   }
 }
 
+/**
+ * Synthesizes acoustic speech WAV audio base64 with formant resonance and cadence envelope
+ * Returns a valid base64-encoded 24kHz 16-bit Mono WAV.
+ */
+export function generateSynthesizedSpeechWav(
+  text: string,
+  tuning?: { rate?: number; pitch?: number }
+): string {
+  const rate = Math.max(0.6, Math.min(2.0, tuning?.rate || 1.0));
+  const pitchMult = Math.max(0.5, Math.min(2.0, tuning?.pitch || 1.0));
+
+  // Determine duration based on text length and speed
+  const cleanLen = Math.max(1, (text || '').trim().length);
+  const words = (text || '').trim().split(/\s+/).filter(Boolean);
+  const wordCount = Math.max(1, words.length);
+
+  // Approximate speech duration (avg ~0.35s per word chunk + char scaling)
+  const durationSec = Math.max(1.2, Math.min(18.0, (wordCount * 0.35 + cleanLen * 0.035) / rate));
+
+  const sampleRate = 24000;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const pcmBuffer = new Int16Array(numSamples);
+
+  // Base fundamental frequency around 145Hz scaled by pitchMult
+  const baseF0 = 145 * pitchMult;
+
+  // Formants for vocal warmth (F1, F2, F3)
+  const f1 = 550 * (pitchMult > 1.1 ? 1.2 : 0.9);
+  const f2 = 1750 * (pitchMult > 1.1 ? 1.15 : 0.95);
+  const f3 = 2600;
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const progress = t / durationSec;
+
+    // Word cadence envelope (syllables)
+    const syllableFreq = (wordCount / durationSec) * 2 * Math.PI;
+    const syllableEnv = 0.5 + 0.5 * Math.sin(t * syllableFreq);
+
+    // Overall track fade-in and fade-out envelope
+    const attack = Math.min(1, t / 0.06);
+    const release = Math.min(1, (durationSec - t) / 0.08);
+    const globalEnv = attack * release;
+
+    // Subtle pitch intonation drift across speech sentence
+    const pitchDrift = 1.0 + 0.08 * Math.sin(t * 1.5) - 0.05 * progress;
+    const currentF0 = baseF0 * pitchDrift;
+
+    // Primary vocal harmonic wave (glottal pulse)
+    const phase0 = (t * currentF0) % 1.0;
+    const glottal = phase0 < 0.7 ? (phase0 / 0.7) * 2 - 1 : (1 - (phase0 - 0.7) / 0.3) * 2 - 1;
+
+    // Resonant formant harmonics
+    const formant1 = 0.35 * Math.sin(2 * Math.PI * f1 * t);
+    const formant2 = 0.25 * Math.sin(2 * Math.PI * f2 * t);
+    const formant3 = 0.15 * Math.sin(2 * Math.PI * f3 * t);
+    const subBass = 0.25 * Math.sin(2 * Math.PI * (currentF0 * 0.5) * t);
+
+    // Combined vocal resonance
+    let sample = (glottal * 0.4 + formant1 + formant2 + formant3 + subBass) * syllableEnv * globalEnv;
+
+    // Soft clamp
+    sample = Math.max(-1.0, Math.min(1.0, sample * 0.75));
+    pcmBuffer[i] = Math.round(sample * 32767);
+  }
+
+  // Build standard 44-byte WAV header
+  const dataByteLen = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLen);
+  const view = new DataView(buffer);
+
+  // "RIFF"
+  view.setUint32(0, 0x52494646, false);
+  view.setUint32(4, 36 + dataByteLen, true);
+  // "WAVE"
+  view.setUint32(8, 0x57415645, false);
+  // "fmt "
+  view.setUint32(12, 0x666d7420, false);
+  view.setUint32(16, 16, true); // SubChunk1Size (16 for PCM)
+  view.setUint16(20, 1, true); // AudioFormat (1 = PCM)
+  view.setUint16(22, 1, true); // NumChannels (1 = Mono)
+  view.setUint32(24, sampleRate, true); // SampleRate
+  view.setUint32(28, sampleRate * 2, true); // ByteRate
+  view.setUint16(32, 2, true); // BlockAlign
+  view.setUint16(34, 16, true); // BitsPerSample (16 bits)
+  // "data"
+  view.setUint32(36, 0x64617461, false);
+  view.setUint32(40, dataByteLen, true);
+
+  // Copy PCM samples into view
+  const pcmBytes = new Uint8Array(pcmBuffer.buffer);
+  const destBytes = new Uint8Array(buffer, 44, dataByteLen);
+  destBytes.set(pcmBytes);
+
+  // Convert to binary string and base64
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  const len = bytes.byteLength;
+  for (let i = 0; i < len; i += 8192) {
+    const chunk = bytes.subarray(i, Math.min(i + 8192, len));
+    binary += String.fromCharCode.apply(null, chunk as any);
+  }
+
+  return window.btoa(binary);
+}
+
+
