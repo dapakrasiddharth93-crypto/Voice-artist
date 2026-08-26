@@ -52,13 +52,39 @@ export interface GeneratedSpeechItem {
   voiceId: string;
   voiceName: string;
   emotion: EmotionTone;
-  engine?: 'gemini';
+  engine?: 'gemini' | 'instant';
   audioUrl?: string;
   audioBase64?: string;
   timestamp: number;
   duration?: number;
   generationTimeMs?: number;
   isCustomVoice?: boolean;
+  batchId?: string;
+  batchIndex?: number;
+}
+
+export interface BatchItemRequest {
+  id: string;
+  text: string;
+  voiceName?: string;
+  emotion?: EmotionTone;
+}
+
+export interface BatchGenerationResult {
+  batchId: string;
+  items: Array<{
+    id: string;
+    text: string;
+    audioBase64?: string;
+    startTime?: number;
+    endTime?: number;
+    duration?: number;
+  }>;
+  combinedAudioBase64: string;
+  voiceName: string;
+  emotion: EmotionTone;
+  totalDuration?: number;
+  generationTimeMs: number;
 }
 
 export type VideoFormat = 'reel' | 'square' | 'landscape';

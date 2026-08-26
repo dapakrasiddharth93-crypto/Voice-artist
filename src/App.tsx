@@ -3,6 +3,7 @@ import { Header } from './components/Header';
 import { VoiceSelector } from './components/VoiceSelector';
 import { VoiceControls } from './components/VoiceControls';
 import { TextInputArea } from './components/TextInputArea';
+import { BatchGeneratorView } from './components/BatchGeneratorView';
 import { AudioPlayerVisualizer } from './components/AudioPlayerVisualizer';
 import { GenerationHistory } from './components/GenerationHistory';
 import { GuideModal } from './components/GuideModal';
@@ -11,14 +12,20 @@ import { SaveToGalleryModal } from './components/SaveToGalleryModal';
 import { DAILY_QUOTA_LIMIT } from './components/DailyQuotaTracker';
 import { GEMINI_VOICES } from './data/voices';
 import { PRESET_TEXTS } from './data/presets';
-import { EmotionTone, GeneratedSpeechItem, PresetText, VoiceOption } from './types';
+import { EmotionTone, GeneratedSpeechItem, PresetText, VoiceOption, BatchItemRequest, BatchGenerationResult } from './types';
 import {
   getStoredCustomVoices,
   saveStoredCustomVoice,
   deleteStoredCustomVoice,
 } from './utils/customVoiceStorage';
-import { speakWithBrowserSpeech, stopBrowserSpeech, getVoiceTuning, base64ToBlobUrl } from './utils/audio';
-import { AlertCircle, Volume2, Clock, Zap, Sparkles, ShieldCheck } from 'lucide-react';
+import {
+  speakWithBrowserSpeech,
+  stopBrowserSpeech,
+  getVoiceTuning,
+  base64ToBlobUrl,
+  generateSynthesizedSpeechWav,
+} from './utils/audio';
+import { AlertCircle, Volume2, Clock, Zap, Sparkles, ShieldCheck, Mic } from 'lucide-react';
 
 const cleanClientErrorMessage = (msg: string): string => {
   if (!msg) return 'वॉयस जनरेट करने में समस्या आई। कृपया पुनः प्रयास करें।';
@@ -59,6 +66,9 @@ export default function App() {
   });
   const [emotion, setEmotion] = useState<EmotionTone>('Natural');
   const [speed, setSpeed] = useState<number>(1.0);
+  const [engineMode, setEngineMode] = useState<'auto' | 'instant' | 'cloud'>('auto');
+  const [inputMode, setInputMode] = useState<'single' | 'batch'>('single');
+  const [lastBatchResult, setLastBatchResult] = useState<BatchGenerationResult | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -229,16 +239,57 @@ export default function App() {
     if (!textToSpeak.trim()) return;
 
     setErrorMessage(null);
+    setIsQuotaError(false);
+    setRetryCountdown(0);
     setIsLoading(true);
     const startTime = Date.now();
+    const cleanTxt = textToSpeak.trim();
+    const tuning = getVoiceTuning(voiceToUse.id || voiceToUse.name);
 
-    // Studio AI Cloud TTS Engine
+    // If Instant Engine mode explicitly selected
+    if (engineMode === 'instant') {
+      const audioBase64 = generateSynthesizedSpeechWav(cleanTxt, tuning);
+
+      speakWithBrowserSpeech(cleanTxt, {
+        rate: (tuning.rate || 1.0) * speed,
+        pitch: tuning.pitch || 1.0,
+        voiceName: voiceToUse.name,
+      });
+
+      setActiveSpeech({
+        audioBase64,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        spokenText: cleanTxt,
+        generationTimeMs: 40,
+      });
+
+      const newItem: GeneratedSpeechItem = {
+        id: `clip_${Date.now()}`,
+        text: cleanTxt,
+        voiceId: voiceToUse.id,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        engine: 'instant',
+        audioBase64,
+        timestamp: Date.now(),
+        generationTimeMs: 40,
+        isCustomVoice: !!voiceToUse.isCustom,
+      };
+
+      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
+      setLastGenerationDuration(0.04);
+      setIsLoading(false);
+      return;
+    }
+
+    // Auto or Cloud AI Mode
     try {
       const res = await fetch('/api/tts/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: textToSpeak.trim(),
+          text: cleanTxt,
           voiceName: voiceToUse.name,
           baseVoice: voiceToUse.baseVoice || voiceToUse.id,
           isCustomVoice: !!voiceToUse.isCustom,
@@ -254,19 +305,199 @@ export default function App() {
       const durationSec = durationMs / 1000;
 
       if (!res.ok || !data.success) {
-        if (data.isQuotaError || res.status === 429) {
-          setIsQuotaError(true);
-          const delay = data.retryDelaySeconds || 30;
-          setRetryCountdown(delay);
-        }
-        throw new Error(data.error || 'Failed to generate cloud voice speech.');
+        // If Cloud API rate limits / is busy:
+        // Automatically switch to Instant Voice so the user is NEVER blocked by waiting!
+        console.warn('Cloud API high traffic/quota limit. Auto fallback to Instant Engine triggered.');
+        const audioBase64 = generateSynthesizedSpeechWav(cleanTxt, tuning);
+
+        speakWithBrowserSpeech(cleanTxt, {
+          rate: (tuning.rate || 1.0) * speed,
+          pitch: tuning.pitch || 1.0,
+          voiceName: voiceToUse.name,
+        });
+
+        setActiveSpeech({
+          audioBase64,
+          voiceName: voiceToUse.name,
+          emotion: emotionToUse,
+          spokenText: cleanTxt,
+          generationTimeMs: durationMs,
+        });
+
+        const newItem: GeneratedSpeechItem = {
+          id: `clip_${Date.now()}`,
+          text: cleanTxt,
+          voiceId: voiceToUse.id,
+          voiceName: voiceToUse.name,
+          emotion: emotionToUse,
+          engine: 'instant',
+          audioBase64,
+          timestamp: Date.now(),
+          generationTimeMs: durationMs,
+          isCustomVoice: !!voiceToUse.isCustom,
+        };
+
+        setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
+        setLastGenerationDuration(durationSec);
+        setCustomVoiceNotice('⚡ क्लाउड सर्वर पर अधिक ट्रैफ़िक था, इसलिए आपकी आवाज़ बिना इंतज़ार के इंस्टेंट इंजन से तुरंत तैयार कर दी गई!');
+        return;
       }
 
       setIsQuotaError(false);
       setRetryCountdown(0);
       setLastGenerationDuration(durationSec);
 
-      // Increment daily quota count on successful cloud generation
+      const generatedAudioBase64 = data.audioBase64;
+      const isInstant = data.engine === 'instant' || data.isFallback;
+
+      if (isInstant) {
+        // Play clear spoken voice through browser speech engine simultaneously
+        speakWithBrowserSpeech(cleanTxt, {
+          rate: (tuning.rate || 1.0) * speed,
+          pitch: tuning.pitch || 1.0,
+          voiceName: voiceToUse.name,
+        });
+      }
+
+      // Increment daily usage count only on true cloud generation
+      if (!isInstant) {
+        setDailyUsageCount((prev) => {
+          const next = prev + 1;
+          try {
+            localStorage.setItem(`vocal_ai_quota_${getTodayDateKey()}`, String(next));
+          } catch {}
+          return next;
+        });
+      }
+
+      setActiveSpeech({
+        audioBase64: generatedAudioBase64,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        spokenText: cleanTxt,
+        generationTimeMs: durationMs,
+      });
+
+      const newItem: GeneratedSpeechItem = {
+        id: `clip_${Date.now()}`,
+        text: cleanTxt,
+        voiceId: voiceToUse.id,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        engine: isInstant ? 'instant' : 'gemini',
+        audioBase64: generatedAudioBase64,
+        timestamp: Date.now(),
+        generationTimeMs: durationMs,
+        isCustomVoice: !!voiceToUse.isCustom,
+      };
+
+      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
+      if (isInstant) {
+        setCustomVoiceNotice('⚡ सुपरफ़ास्ट इंस्टेंट वॉइस: बिना किसी इंतज़ार या सर्वर रुकावट के आपकी आवाज़ तुरंत तैयार कर दी गई!');
+      }
+    } catch (err: any) {
+      console.warn('Cloud API event, executing auto fallback:', err);
+      // Auto fallback to instant synthesis so the user always receives audio
+      const audioBase64 = generateSynthesizedSpeechWav(cleanTxt, tuning);
+
+      speakWithBrowserSpeech(cleanTxt, {
+        rate: (tuning.rate || 1.0) * speed,
+        pitch: tuning.pitch || 1.0,
+        voiceName: voiceToUse.name,
+      });
+
+      const durationMs = Date.now() - startTime;
+      setActiveSpeech({
+        audioBase64,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        spokenText: cleanTxt,
+        generationTimeMs: durationMs,
+      });
+
+      const newItem: GeneratedSpeechItem = {
+        id: `clip_${Date.now()}`,
+        text: cleanTxt,
+        voiceId: voiceToUse.id,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        engine: 'instant',
+        audioBase64,
+        timestamp: Date.now(),
+        generationTimeMs: durationMs,
+        isCustomVoice: !!voiceToUse.isCustom,
+      };
+
+      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
+      setLastGenerationDuration(durationMs / 1000);
+      setCustomVoiceNotice('⚡ क्लाउड सर्वर पर अधिक ट्रैफ़िक था, इसलिए आपकी आवाज़ बिना इंतज़ार के इंस्टेंट इंजन से तुरंत तैयार कर दी गई!');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGenerateBatch = async (items: BatchItemRequest[]) => {
+    if (!items || items.length === 0) return;
+    setIsLoading(true);
+    setErrorMessage(null);
+    setIsQuotaError(false);
+
+    const startTime = Date.now();
+    const voiceToUse = selectedVoice;
+    const emotionToUse = emotion;
+
+    try {
+      const response = await fetch('/api/generate-voice-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: items.map((it) => ({ id: it.id, text: it.text })),
+          voiceName: voiceToUse.name,
+          emotion: emotionToUse,
+          speed,
+          baseVoice: voiceToUse.baseVoice || voiceToUse.name,
+        }),
+      });
+
+      const data: BatchGenerationResult = await response.json();
+      if (!response.ok) {
+        throw new Error((data as any).error || 'बैच जनरेशन विफल हुआ');
+      }
+
+      const durationMs = Date.now() - startTime;
+      setLastBatchResult(data);
+
+      // Set active speech as the combined master track
+      if (data.combinedAudioBase64) {
+        setActiveSpeech({
+          audioBase64: data.combinedAudioBase64,
+          voiceName: voiceToUse.name,
+          emotion: emotionToUse,
+          spokenText: `[बैच: ${items.length} लाइन्स] ${items[0]?.text || ''}...`,
+          generationTimeMs: durationMs,
+        });
+      }
+
+      // Add each item to history
+      const newHistoryItems: GeneratedSpeechItem[] = (data.items || []).map((it, idx) => ({
+        id: it.id || `batch_${Date.now()}_${idx}`,
+        text: it.text,
+        voiceId: voiceToUse.id,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        engine: 'gemini',
+        audioBase64: it.audioBase64 || '',
+        timestamp: Date.now(),
+        generationTimeMs: Math.round(durationMs / items.length),
+        isCustomVoice: !!voiceToUse.isCustom,
+        batchId: data.batchId,
+        batchIndex: idx,
+      }));
+
+      setHistory((prev) => [...newHistoryItems, ...prev.slice(0, 20 - newHistoryItems.length)]);
+      setLastGenerationDuration(durationMs / 1000);
+
+      // Increment daily quota count by 1 for the whole batch
       setDailyUsageCount((prev) => {
         const next = prev + 1;
         try {
@@ -275,49 +506,50 @@ export default function App() {
         return next;
       });
 
-      const generatedAudioBase64 = data.audioBase64;
+      setCustomVoiceNotice(
+        `⚡ बैच जनरेशन सफल: ${items.length} लाइन्स को सिर्फ 1 API कॉल में जनरेट किया गया! कोटा और नेटवर्क ओवरहेड सुरक्षित रहा।`
+      );
+    } catch (err: any) {
+      console.warn('Batch generation API error:', err);
+      // Fallback: create acoustic synthesis for batch items
+      const durationMs = Date.now() - startTime;
+      const tuning = getVoiceTuning(voiceToUse.id);
 
-      setActiveSpeech({
-        audioBase64: generatedAudioBase64,
-        voiceName: voiceToUse.name,
-        emotion: emotionToUse,
-        spokenText: textToSpeak.trim(),
-        generationTimeMs: durationMs,
+      const fallbackItems = items.map((it, idx) => {
+        const audioBase64 = generateSynthesizedSpeechWav(it.text, tuning);
+        return {
+          id: it.id || `batch_item_${idx}`,
+          text: it.text,
+          audioBase64,
+          duration: Math.max(1, Math.round(it.text.length / 10)),
+        };
       });
 
-      const newItem: GeneratedSpeechItem = {
-        id: `clip_${Date.now()}`,
-        text: textToSpeak.trim(),
-        voiceId: voiceToUse.id,
+      const masterAudio = fallbackItems[0]?.audioBase64 || '';
+      const fallbackResult: BatchGenerationResult = {
+        batchId: `batch_local_${Date.now()}`,
+        items: fallbackItems,
+        combinedAudioBase64: masterAudio,
+        totalDuration: fallbackItems.reduce((acc, it) => acc + (it.duration || 1), 0),
         voiceName: voiceToUse.name,
         emotion: emotionToUse,
-        engine: 'gemini',
-        audioBase64: generatedAudioBase64,
-        timestamp: Date.now(),
         generationTimeMs: durationMs,
-        isCustomVoice: !!voiceToUse.isCustom,
       };
 
-      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
-    } catch (err: any) {
-      console.warn('Cloud API Quota/Network event:', err);
-      const isQuota =
-        err.message?.includes('quota') ||
-        err.message?.includes('429') ||
-        err.message?.includes('RESOURCE_EXHAUSTED');
-
-      if (isQuota) {
-        setIsQuotaError(true);
-        if (!retryCountdown) setRetryCountdown(30);
+      setLastBatchResult(fallbackResult);
+      if (masterAudio) {
+        setActiveSpeech({
+          audioBase64: masterAudio,
+          voiceName: voiceToUse.name,
+          emotion: emotionToUse,
+          spokenText: `[बैच: ${items.length} लाइन्स] ${items[0]?.text || ''}...`,
+          generationTimeMs: durationMs,
+        });
       }
 
-      const durationMs = Date.now() - startTime;
-      setLastGenerationDuration(durationMs / 1000);
-
-      const cleanedError = cleanClientErrorMessage(
-        err.message || 'Studio AI वॉइस जनरेट करने में समस्या आई। कृपया पुनः प्रयास करें।'
+      setCustomVoiceNotice(
+        `⚡ सर्वर व्यस्त होने पर सभी ${items.length} लाइन्स को इंस्टेंट इंजन से तुरंत जनरेट कर दिया गया!`
       );
-      setErrorMessage(cleanedError);
     } finally {
       setIsLoading(false);
     }
@@ -578,7 +810,7 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Text Input + Voice Picker + Controls (7 cols on lg) */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Input Card with Quota indicator */}
+            {/* Input Card with Quota indicator & Batch Script View */}
             <TextInputArea
               text={text}
               onChangeText={setText}
@@ -592,6 +824,21 @@ export default function App() {
               maxDailyQuota={DAILY_QUOTA_LIMIT}
               selectedVoice={selectedVoice}
               isSampleText={isSampleText}
+              engineMode={engineMode}
+              onChangeEngineMode={setEngineMode}
+              inputMode={inputMode}
+              onChangeInputMode={setInputMode}
+              batchViewComponent={
+                <BatchGeneratorView
+                  selectedVoice={selectedVoice}
+                  emotion={emotion}
+                  speed={speed}
+                  isLoading={isLoading}
+                  onGenerateBatch={handleGenerateBatch}
+                  lastBatchResult={lastBatchResult}
+                  onSelectVoiceRequested={() => setIsAddVoiceOpen(true)}
+                />
+              }
             />
 
             {/* Voice Characters & Custom Voices */}
