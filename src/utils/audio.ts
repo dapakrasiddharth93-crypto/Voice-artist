@@ -148,6 +148,28 @@ export function speakWithBrowserSpeech(
   }, 20);
 }
 
+export const VOICE_PREVIEW_TUNING: Record<string, { rate: number; pitch: number }> = {
+  ViralCreator: { rate: 1.22, pitch: 1.05 },
+  SigmaDeep: { rate: 0.90, pitch: 0.65 },
+  DesiKahani: { rate: 0.95, pitch: 0.85 },
+  TechAnchor: { rate: 1.08, pitch: 1.02 },
+  AnimeGamer: { rate: 1.18, pitch: 1.35 },
+  ASMRWhisper: { rate: 0.80, pitch: 0.75 },
+  ShayarPoet: { rate: 0.88, pitch: 0.80 },
+  Kore: { rate: 1.00, pitch: 1.00 },
+  Puck: { rate: 1.10, pitch: 1.05 },
+  Charon: { rate: 0.92, pitch: 0.70 },
+  Fenrir: { rate: 1.00, pitch: 0.70 },
+  Aoede: { rate: 1.00, pitch: 1.15 },
+  Zephyr: { rate: 0.95, pitch: 0.90 },
+  Leda: { rate: 1.00, pitch: 1.05 },
+  Orus: { rate: 0.95, pitch: 0.80 },
+};
+
+export function getVoiceTuning(voiceId: string) {
+  return VOICE_PREVIEW_TUNING[voiceId] || { rate: 1.0, pitch: 1.0 };
+}
+
 export function stopBrowserSpeech() {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();

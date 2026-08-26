@@ -1,26 +1,48 @@
 import React from 'react';
 import { PRESET_TEXTS } from '../data/presets';
-import { PresetText } from '../types';
-import { Sparkles, Trash2, Clipboard, Volume2, Loader2, BookOpen, Clock, Zap } from 'lucide-react';
+import { PresetText, VoiceOption } from '../types';
+import {
+  Sparkles,
+  Trash2,
+  Clipboard,
+  Volume2,
+  Loader2,
+  BookOpen,
+  Clock,
+  Zap,
+  ShieldCheck,
+  Play,
+  Flame,
+} from 'lucide-react';
 
 interface TextInputAreaProps {
   text: string;
   onChangeText: (text: string) => void;
   onGenerate: () => void;
+  onFreeSampleTest: () => void;
   isLoading: boolean;
   onSelectPreset: (preset: PresetText) => void;
   elapsedTime?: number;
   lastGenerationDuration?: number | null;
+  dailyUsageCount?: number;
+  maxDailyQuota?: number;
+  selectedVoice?: VoiceOption;
+  isSampleText?: boolean;
 }
 
 export const TextInputArea: React.FC<TextInputAreaProps> = ({
   text,
   onChangeText,
   onGenerate,
+  onFreeSampleTest,
   isLoading,
   onSelectPreset,
   elapsedTime = 0,
   lastGenerationDuration = null,
+  dailyUsageCount = 0,
+  maxDailyQuota = 10,
+  selectedVoice,
+  isSampleText = false,
 }) => {
   const handlePaste = async () => {
     try {
@@ -49,10 +71,24 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
         <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_50%_30%,_rgba(0,242,255,0.04),transparent_70%)] pointer-events-none" />
 
         {/* Header bar */}
-        <div className="flex items-center justify-between relative z-10">
-          <label className="text-xs uppercase tracking-[0.2em] text-[#00f2ff]/70 font-bold flex items-center gap-2">
-            <span>Source Text (इनपुट टेक्स्ट)</span>
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-2 relative z-10">
+          <div className="flex items-center gap-2">
+            <label className="text-xs uppercase tracking-[0.2em] text-[#00f2ff]/80 font-bold flex items-center gap-2">
+              <span>Source Text (इनपुट टेक्स्ट)</span>
+            </label>
+
+            {/* Zero-Quota Sample Mode Pill */}
+            {isSampleText ? (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 font-bold shadow-[0_0_10px_rgba(16,185,129,0.2)]">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                <span>0 QUOTA SAMPLE (फ्री टेस्ट)</span>
+              </span>
+            ) : (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-white/50 border border-white/10">
+                Custom Text (1 Quota)
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             {text && (
@@ -60,7 +96,7 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
                 type="button"
                 onClick={handleClear}
                 disabled={isLoading}
-                className="text-xs text-white/40 hover:text-rose-400 flex items-center gap-1 transition px-2.5 py-1 rounded-xl hover:bg-white/5 font-mono"
+                className="text-xs text-white/40 hover:text-rose-400 flex items-center gap-1 transition px-2.5 py-1 rounded-xl hover:bg-white/5 font-mono cursor-pointer"
                 title="Clear text"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -72,7 +108,7 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
               type="button"
               onClick={handlePaste}
               disabled={isLoading}
-              className="text-xs text-white/60 hover:text-[#00f2ff] flex items-center gap-1.5 transition px-3 py-1 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-[#00f2ff]/30 font-mono"
+              className="text-xs text-white/60 hover:text-[#00f2ff] flex items-center gap-1.5 transition px-3 py-1 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-[#00f2ff]/30 font-mono cursor-pointer"
               title="Paste from clipboard"
             >
               <Clipboard className="w-3.5 h-3.5 text-[#00f2ff]" />
@@ -87,11 +123,31 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
             rows={5}
             value={text}
             onChange={(e) => onChangeText(e.target.value)}
-            placeholder="Yahan apna text likhiye... (Type anything in Hindi, Hinglish, or English to speak in Studio AI voice)"
+            placeholder="यहाँ अपना टेक्स्ट लिखिए... (Type anything in Hindi, Hinglish, or English to speak in Studio AI voice)"
             disabled={isLoading}
             className="w-full bg-transparent border-none outline-none resize-none text-base sm:text-xl font-light leading-relaxed placeholder:text-white/20 text-white focus:ring-0 focus:outline-none"
             spellCheck="false"
           />
+
+          {/* Sample Loaded Notice Banner if isSampleText */}
+          {isSampleText && (
+            <div className="mb-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-xs text-emerald-300">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  <strong>वॉयस सैंपल मोड:</strong> इस सैंपल को टेस्ट करने पर <strong>0 कोटा</strong> कटेगा (Unlimited Free).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onFreeSampleTest()}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 text-black font-bold text-[11px] hover:bg-emerald-400 transition flex items-center gap-1 shrink-0 cursor-pointer shadow-sm"
+              >
+                <Play className="w-3 h-3 fill-black" />
+                <span>तुरंत टेस्ट करें (0 Quota)</span>
+              </button>
+            </div>
+          )}
 
           {/* Stats Bar */}
           <div className="flex items-center justify-between pt-3 border-t border-white/5 text-[11px] font-mono text-white/40">
@@ -109,7 +165,7 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
         <span className="text-white/40 uppercase tracking-wider font-bold text-[10px] whitespace-nowrap flex items-center gap-1 pl-1">
           <BookOpen className="w-3 h-3 text-[#00f2ff]" />
-          Samples:
+          Samples (0 Quota):
         </span>
         <div className="flex items-center gap-1.5 flex-wrap">
           {PRESET_TEXTS.map((preset) => (
@@ -118,7 +174,7 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
               type="button"
               disabled={isLoading}
               onClick={() => onSelectPreset(preset)}
-              className="text-xs px-3 py-1.5 rounded-xl bg-white/5 border border-white/5 hover:border-[#00f2ff]/40 text-white/70 hover:text-white hover:bg-white/10 transition flex items-center gap-1 backdrop-blur-sm"
+              className="text-xs px-3 py-1.5 rounded-xl bg-white/5 border border-white/5 hover:border-[#00f2ff]/40 text-white/70 hover:text-white hover:bg-white/10 transition flex items-center gap-1 backdrop-blur-sm cursor-pointer"
             >
               <span>{preset.titleHi}</span>
             </button>
@@ -141,41 +197,76 @@ export const TextInputArea: React.FC<TextInputAreaProps> = ({
         </div>
       )}
 
-      {/* Primary Action Button */}
-      <button
-        type="button"
-        disabled={isLoading || !text.trim()}
-        onClick={onGenerate}
-        className={`w-full py-4.5 px-6 rounded-2xl text-white font-bold text-sm tracking-widest uppercase flex items-center justify-center gap-3 transition-all relative overflow-hidden ${
-          isLoading || !text.trim()
-            ? 'bg-white/5 text-white/30 cursor-not-allowed border border-white/5'
-            : 'bg-gradient-to-tr from-[#00f2ff] to-[#7000ff] shadow-[0_10px_30px_rgba(112,0,255,0.3)] hover:shadow-[0_10px_35px_rgba(0,242,255,0.4)] hover:scale-[1.01] active:scale-95 cursor-pointer'
-        }`}
-      >
-        {isLoading ? (
-          <div className="flex items-center gap-3">
-            <Loader2 className="w-5 h-5 animate-spin text-[#00f2ff]" />
-            <span>Studio AI Generating... ({elapsedTime.toFixed(1)}s)</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 flex-wrap justify-center">
-            <Volume2 className="w-5 h-5 text-white" />
-            <span>Generate Voice (AI आवाज़ में बोलो)</span>
-            <Sparkles className="w-4 h-4 text-white" />
-          </div>
-        )}
-      </button>
+      {/* Action Buttons Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+        {/* Instant 0-Quota Free Preview Button */}
+        <button
+          type="button"
+          disabled={isLoading || !text.trim()}
+          onClick={() => onFreeSampleTest()}
+          title="Play sample instantly using local engine with zero quota deducted"
+          className={`sm:col-span-4 py-4 px-4 rounded-2xl font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all border ${
+            isLoading || !text.trim()
+              ? 'bg-white/5 text-white/30 border-white/5 cursor-not-allowed'
+              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 shadow-[0_0_15px_rgba(16,185,129,0.15)] active:scale-98 cursor-pointer'
+          }`}
+        >
+          <Play className="w-4 h-4 fill-emerald-400 text-emerald-400" />
+          <span>⚡ FREE TEST (0 Quota)</span>
+        </button>
 
-      {/* Last Generated Timing Badge */}
-      {!isLoading && lastGenerationDuration !== null && (
-        <div className="flex items-center justify-center gap-2 text-xs font-mono text-[#00f2ff] bg-white/[0.03] border border-white/5 py-2 px-4 rounded-xl">
-          <Zap className="w-3.5 h-3.5" />
+        {/* Primary Studio AI Generation Button */}
+        <button
+          type="button"
+          disabled={isLoading || !text.trim()}
+          onClick={onGenerate}
+          className={`sm:col-span-8 py-4 px-6 rounded-2xl text-white font-bold text-xs sm:text-sm tracking-widest uppercase flex items-center justify-center gap-2.5 transition-all relative overflow-hidden ${
+            isLoading || !text.trim()
+              ? 'bg-white/5 text-white/30 cursor-not-allowed border border-white/5'
+              : 'bg-gradient-to-tr from-[#00f2ff] to-[#7000ff] shadow-[0_10px_30px_rgba(112,0,255,0.3)] hover:shadow-[0_10px_35px_rgba(0,242,255,0.4)] hover:scale-[1.01] active:scale-98 cursor-pointer'
+          }`}
+        >
+          {isLoading ? (
+            <div className="flex items-center gap-2.5">
+              <Loader2 className="w-4 h-4 animate-spin text-[#00f2ff]" />
+              <span>Studio AI Generating... ({elapsedTime.toFixed(1)}s)</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap justify-center">
+              <Volume2 className="w-4 h-4 text-white" />
+              <span>
+                {isSampleText ? '⚡ GENERATE SAMPLE (0 Quota)' : 'GENERATE AUDIO (1 Quota)'}
+              </span>
+              <Sparkles className="w-3.5 h-3.5 text-white" />
+            </div>
+          )}
+        </button>
+      </div>
+
+      {/* Action Footer Info: Timing & Quota Status */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs font-mono text-white/50 px-1">
+        {/* Quota Status Indicator */}
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#00f2ff]" />
           <span>
-            Studio AI ने पिछली आवाज़ <strong>{lastGenerationDuration.toFixed(2)}s</strong> में तैयार की!
+            Daily Studio Quota:{' '}
+            <strong className="text-white">
+              {dailyUsageCount}/{maxDailyQuota}
+            </strong>{' '}
+            used ({Math.max(0, maxDailyQuota - dailyUsageCount)} remaining)
           </span>
         </div>
-      )}
+
+        {/* Last Generation Timing Badge */}
+        {!isLoading && lastGenerationDuration !== null && (
+          <div className="flex items-center gap-1.5 text-[#00f2ff] bg-white/[0.03] border border-white/5 py-1 px-3 rounded-lg">
+            <Zap className="w-3 h-3" />
+            <span>
+              Last: <strong>{lastGenerationDuration.toFixed(2)}s</strong>
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
-

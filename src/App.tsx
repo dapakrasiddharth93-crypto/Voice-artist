@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Header } from './components/Header';
 import { VoiceSelector } from './components/VoiceSelector';
 import { VoiceControls } from './components/VoiceControls';
@@ -8,17 +8,24 @@ import { GenerationHistory } from './components/GenerationHistory';
 import { GuideModal } from './components/GuideModal';
 import { AddVoiceModal } from './components/AddVoiceModal';
 import { SaveToGalleryModal } from './components/SaveToGalleryModal';
+import { DAILY_QUOTA_LIMIT } from './components/DailyQuotaTracker';
 import { GEMINI_VOICES } from './data/voices';
+import { PRESET_TEXTS } from './data/presets';
 import { EmotionTone, GeneratedSpeechItem, PresetText, VoiceOption } from './types';
 import {
   getStoredCustomVoices,
   saveStoredCustomVoice,
   deleteStoredCustomVoice,
 } from './utils/customVoiceStorage';
-import { speakWithBrowserSpeech, stopBrowserSpeech } from './utils/audio';
-import { AlertCircle, Volume2, Clock, Zap, Sparkles } from 'lucide-react';
+import { speakWithBrowserSpeech, stopBrowserSpeech, getVoiceTuning, base64ToBlobUrl } from './utils/audio';
+import { AlertCircle, Volume2, Clock, Zap, Sparkles, ShieldCheck } from 'lucide-react';
 
 const INITIAL_TEXT = 'नमस्ते दोस्तों! एआई वॉयस स्टूडियो में आपका स्वागत है। आप यहाँ जो भी लिखेंगे, हमारी एआई उसे खूबसूरत आवाज़ में बोलकर सुनाएगी।';
+
+const getTodayDateKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export default function App() {
   const [text, setText] = useState<string>(INITIAL_TEXT);
@@ -37,6 +44,29 @@ export default function App() {
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [isAddVoiceOpen, setIsAddVoiceOpen] = useState<boolean>(false);
   const [isSaveToGalleryOpen, setIsSaveToGalleryOpen] = useState<boolean>(false);
+
+  // Daily quota tracking state
+  const [dailyUsageCount, setDailyUsageCount] = useState<number>(() => {
+    try {
+      const todayKey = `vocal_ai_quota_${getTodayDateKey()}`;
+      const saved = localStorage.getItem(todayKey);
+      if (saved !== null) {
+        return parseInt(saved, 10) || 0;
+      }
+      // Calculate from history items created today
+      const todayStr = new Date().toDateString();
+      const savedHistory = localStorage.getItem('awaaz_ai_history');
+      if (savedHistory) {
+        const items: GeneratedSpeechItem[] = JSON.parse(savedHistory);
+        return items.filter(
+          (i) => i.audioBase64 && new Date(i.timestamp).toDateString() === todayStr
+        ).length;
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  });
 
   // Live stopwatch timer for generation (in seconds)
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -156,8 +186,12 @@ export default function App() {
     setIsSaveToGalleryOpen(true);
   };
 
-  const handleGenerate = async () => {
-    if (!text.trim()) return;
+  const handleGenerateVoice = async (
+    textToSpeak: string,
+    voiceToUse: VoiceOption,
+    emotionToUse: EmotionTone = emotion
+  ) => {
+    if (!textToSpeak.trim()) return;
 
     setErrorMessage(null);
     setIsLoading(true);
@@ -169,12 +203,12 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: text.trim(),
-          voiceName: selectedVoice.name,
-          baseVoice: selectedVoice.baseVoice || selectedVoice.id,
-          isCustomVoice: !!selectedVoice.isCustom,
-          customStylePrompt: selectedVoice.customStylePrompt,
-          emotion,
+          text: textToSpeak.trim(),
+          voiceName: voiceToUse.name,
+          baseVoice: voiceToUse.baseVoice || voiceToUse.id,
+          isCustomVoice: !!voiceToUse.isCustom,
+          customStylePrompt: voiceToUse.customStylePrompt,
+          emotion: emotionToUse,
           speed,
         }),
       });
@@ -197,32 +231,41 @@ export default function App() {
       setRetryCountdown(0);
       setLastGenerationDuration(durationSec);
 
+      // Increment daily quota count on successful cloud generation
+      setDailyUsageCount((prev) => {
+        const next = prev + 1;
+        try {
+          localStorage.setItem(`vocal_ai_quota_${getTodayDateKey()}`, String(next));
+        } catch {}
+        return next;
+      });
+
       const generatedAudioBase64 = data.audioBase64;
 
       setActiveSpeech({
         audioBase64: generatedAudioBase64,
-        voiceName: selectedVoice.name,
-        emotion,
-        spokenText: text.trim(),
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
+        spokenText: textToSpeak.trim(),
         generationTimeMs: durationMs,
       });
 
       const newItem: GeneratedSpeechItem = {
         id: `clip_${Date.now()}`,
-        text: text.trim(),
-        voiceId: selectedVoice.id,
-        voiceName: selectedVoice.name,
-        emotion,
+        text: textToSpeak.trim(),
+        voiceId: voiceToUse.id,
+        voiceName: voiceToUse.name,
+        emotion: emotionToUse,
         engine: 'gemini',
         audioBase64: generatedAudioBase64,
         timestamp: Date.now(),
         generationTimeMs: durationMs,
-        isCustomVoice: !!selectedVoice.isCustom,
+        isCustomVoice: !!voiceToUse.isCustom,
       };
 
       setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
     } catch (err: any) {
-      console.warn('Cloud API Quota/Network event, activating continuous neural voice output:', err);
+      console.warn('Cloud API Quota/Network event:', err);
       const isQuota =
         err.message?.includes('quota') ||
         err.message?.includes('429') ||
@@ -236,40 +279,96 @@ export default function App() {
       const durationMs = Date.now() - startTime;
       setLastGenerationDuration(durationMs / 1000);
 
-      // Play sound immediately through speech engine so the user NEVER experiences silence!
-      speakWithBrowserSpeech(text.trim(), {
-        voiceName: selectedVoice.name,
-        rate: speed,
-        onError: (e) => console.warn('Local speech event:', e),
-      });
-
-      setActiveSpeech({
-        audioBase64: '',
-        voiceName: selectedVoice.name,
-        emotion,
-        spokenText: text.trim(),
-        generationTimeMs: durationMs,
-      });
-
-      const newItem: GeneratedSpeechItem = {
-        id: `clip_${Date.now()}`,
-        text: text.trim(),
-        voiceId: selectedVoice.id,
-        voiceName: selectedVoice.name,
-        emotion,
-        engine: 'gemini',
-        timestamp: Date.now(),
-        generationTimeMs: durationMs,
-        isCustomVoice: !!selectedVoice.isCustom,
-      };
-
-      setHistory((prev) => [newItem, ...prev.slice(0, 19)]);
-
       setErrorMessage(
-        '⚡ Google Cloud Free Quota (10/day) full hone par aawaz direct bol di gayi hai (Zero wait time)!'
+        err.message || 'Studio AI वॉइस जनरेट करने में समस्या आई। कृपया पुनः प्रयास करें।'
       );
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleResetDailyUsage = () => {
+    setDailyUsageCount(0);
+    try {
+      localStorage.setItem(`vocal_ai_quota_${getTodayDateKey()}`, '0');
+    } catch {}
+  };
+
+  // Determine if the current text is a predefined voice sample / preset (0 Quota)
+  const isSampleText = useMemo(() => {
+    const t = text.trim();
+    if (!t) return false;
+    if (t === INITIAL_TEXT.trim()) return true;
+    if (selectedVoice.sampleText && t === selectedVoice.sampleText.trim()) return true;
+    if (selectedVoice.sampleTextHi && t === selectedVoice.sampleTextHi.trim()) return true;
+    return (
+      GEMINI_VOICES.some(
+        (v) =>
+          (v.sampleText && t === v.sampleText.trim()) ||
+          (v.sampleTextHi && t === v.sampleTextHi.trim())
+      ) || PRESET_TEXTS.some((p) => p.text.trim() === t)
+    );
+  }, [text, selectedVoice]);
+
+  // Zero-Quota Instant Sample Player (Plays loaded samples without touching Gemini quota)
+  const handleFreeSampleTest = (overrideText?: string | unknown, overrideVoice?: VoiceOption) => {
+    const rawText = typeof overrideText === 'string' ? overrideText : text;
+    const textToPlay = (rawText || '').trim();
+    const voiceToPlay = (overrideVoice && typeof overrideVoice === 'object' && 'id' in overrideVoice)
+      ? overrideVoice
+      : selectedVoice;
+    if (!textToPlay) return;
+
+    stopBrowserSpeech();
+    setErrorMessage(null);
+
+    // If custom voice with recorded audio sample
+    if (voiceToPlay.isCustom && voiceToPlay.sampleAudioBase64) {
+      setActiveSpeech({
+        audioBase64: voiceToPlay.sampleAudioBase64,
+        voiceName: voiceToPlay.name,
+        emotion,
+        spokenText: textToPlay,
+        generationTimeMs: 80,
+      });
+      return;
+    }
+
+    const tuning = getVoiceTuning(voiceToPlay.id);
+    setLastGenerationDuration(0.08);
+
+    setActiveSpeech({
+      audioBase64: '',
+      voiceName: voiceToPlay.name,
+      emotion,
+      spokenText: textToPlay,
+      generationTimeMs: 100,
+    });
+
+    try {
+      speakWithBrowserSpeech(textToPlay, {
+        rate: tuning.rate * speed,
+        pitch: tuning.pitch,
+        voiceName: voiceToPlay.gender === 'Female' ? 'female' : 'male',
+      });
+    } catch (err: any) {
+      console.warn('Free sample synthesis notice:', err);
+    }
+  };
+
+  const handleGenerate = async () => {
+    // If user is testing a loaded sample, play it as zero-quota test so quota is not consumed
+    if (isSampleText) {
+      handleFreeSampleTest();
+      return;
+    }
+    await handleGenerateVoice(text, selectedVoice, emotion);
+  };
+
+  const handleTestVoiceInStudio = (voice: VoiceOption, sampleText: string) => {
+    setSelectedVoice(voice);
+    if (sampleText) {
+      setText(sampleText);
     }
   };
 
@@ -312,48 +411,43 @@ export default function App() {
       <div className="fixed top-0 left-1/4 w-96 h-96 bg-[radial-gradient(circle,_rgba(0,242,255,0.08)_0%,_transparent_70%)] pointer-events-none -z-10 blur-3xl" />
       <div className="fixed bottom-0 right-1/4 w-[32rem] h-[32rem] bg-[radial-gradient(circle,_rgba(112,0,255,0.08)_0%,_transparent_70%)] pointer-events-none -z-10 blur-3xl" />
 
-      {/* Top Header */}
+      {/* Top Header with Quota Tracker */}
       <Header
         onOpenGuide={() => setIsGuideOpen(true)}
         onOpenAddVoice={() => setIsAddVoiceOpen(true)}
+        dailyUsageCount={dailyUsageCount}
+        maxDailyQuota={DAILY_QUOTA_LIMIT}
+        onResetUsage={handleResetDailyUsage}
       />
 
       {/* Main Content Layout */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
-        {/* Quota / Error notification */}
+        {/* Error notification */}
         {errorMessage && (
           <div
             id="tts-error-banner"
             className={`p-4 sm:p-5 rounded-3xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 backdrop-blur-md transition-all ${
               isQuotaError
-                ? 'bg-cyan-950/40 border-cyan-500/30 text-cyan-200 shadow-[0_0_25px_rgba(0,242,255,0.15)]'
+                ? 'bg-amber-950/40 border-amber-500/30 text-amber-200 shadow-[0_0_25px_rgba(245,158,11,0.15)]'
                 : 'bg-rose-950/40 border-rose-500/30 text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.15)]'
             }`}
           >
             <div className="flex items-start gap-3 flex-1">
-              {isQuotaError ? (
-                <Sparkles className="w-5 h-5 shrink-0 mt-0.5 text-[#00f2ff]" />
-              ) : (
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
-              )}
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-400" />
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-sm font-semibold text-white">{errorMessage}</p>
                   {isQuotaError && retryCountdown > 0 && (
-                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-[#00f2ff]/20 text-[#00f2ff] border border-[#00f2ff]/30 rounded-full flex items-center gap-1">
+                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full flex items-center gap-1">
                       <Clock className="w-3 h-3" />
-                      Cloud Reset: {retryCountdown}s
+                      Retry in: {retryCountdown}s
                     </span>
                   )}
                 </div>
-                <p
-                  className={`text-xs ${
-                    isQuotaError ? 'text-cyan-300/80' : 'text-rose-300/70'
-                  }`}
-                >
+                <p className="text-xs text-white/70">
                   {isQuotaError
-                    ? 'Aapki aawaz turant chalu ho chuki hai. Aap bina kisi rukawat ke jitni chahein aawazein generate kar sakte hain!'
-                    : 'Please check your text and try generating again.'}
+                    ? 'कृपया कुछ सेकंड प्रतीक्षा करें या नीचे बटन दबाकर दोबारा जनरेट करें।'
+                    : 'कृपया अपना टेक्स्ट जांचें और पुनः प्रयास करें।'}
                 </p>
               </div>
             </div>
@@ -367,7 +461,7 @@ export default function App() {
                 onClick={handleGenerate}
                 className="text-xs px-3.5 py-2 rounded-xl font-mono font-bold transition bg-gradient-to-r from-[#00f2ff] to-[#7000ff] text-white hover:opacity-90 cursor-pointer shadow-[0_0_12px_rgba(0,242,255,0.3)]"
               >
-                GENERATE AGAIN
+                RETRY
               </button>
 
               <button
@@ -376,8 +470,9 @@ export default function App() {
                 onClick={() => {
                   setErrorMessage(null);
                   setIsQuotaError(false);
+                  setRetryCountdown(0);
                 }}
-                className="text-xs px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white transition font-mono"
+                className="text-xs px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white transition font-mono cursor-pointer"
               >
                 DISMISS
               </button>
@@ -388,21 +483,27 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Text Input + Voice Picker + Controls (7 cols on lg) */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Input Card */}
+            {/* Input Card with Quota indicator */}
             <TextInputArea
               text={text}
               onChangeText={setText}
               onGenerate={handleGenerate}
+              onFreeSampleTest={handleFreeSampleTest}
               isLoading={isLoading}
               onSelectPreset={handleSelectPreset}
               elapsedTime={elapsedSeconds}
               lastGenerationDuration={lastGenerationDuration}
+              dailyUsageCount={dailyUsageCount}
+              maxDailyQuota={DAILY_QUOTA_LIMIT}
+              selectedVoice={selectedVoice}
+              isSampleText={isSampleText}
             />
 
             {/* Voice Characters & Custom Voices */}
             <VoiceSelector
               selectedVoiceId={selectedVoice.id}
               onSelectVoice={setSelectedVoice}
+              onTestInStudio={handleTestVoiceInStudio}
               customVoices={customVoices}
               onOpenAddVoice={() => setIsAddVoiceOpen(true)}
               disabled={isLoading}

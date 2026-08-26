@@ -100,9 +100,27 @@ async function startServer() {
       }
 
       const cleanText = text.trim();
-      const chosenVoice = isCustomVoice && baseVoice ? baseVoice : voiceName || 'Kore';
 
-      // Check cache first to save Gemini API quota
+      // Resolve valid prebuilt voice name for Gemini TTS
+      const VALID_GEMINI_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Zephyr', 'Leda', 'Orus', 'Jupiter', 'Europa']);
+      let chosenVoice = 'Kore';
+      if (baseVoice && VALID_GEMINI_VOICES.has(baseVoice)) {
+        chosenVoice = baseVoice;
+      } else if (voiceName && VALID_GEMINI_VOICES.has(voiceName)) {
+        chosenVoice = voiceName;
+      } else {
+        const lower = `${baseVoice || ''} ${voiceName || ''}`.toLowerCase();
+        if (lower.includes('puck') || lower.includes('reels') || lower.includes('viral')) chosenVoice = 'Puck';
+        else if (lower.includes('charon') || lower.includes('sigma') || lower.includes('kahani') || lower.includes('shayar')) chosenVoice = 'Charon';
+        else if (lower.includes('aoede') || lower.includes('anime') || lower.includes('gamer')) chosenVoice = 'Aoede';
+        else if (lower.includes('fenrir')) chosenVoice = 'Fenrir';
+        else if (lower.includes('zephyr') || lower.includes('asmr') || lower.includes('whisper')) chosenVoice = 'Zephyr';
+        else if (lower.includes('leda')) chosenVoice = 'Leda';
+        else if (lower.includes('orus')) chosenVoice = 'Orus';
+        else chosenVoice = 'Kore';
+      }
+
+      // Check cache first to save Gemini API calls
       const cacheKey = getCacheKey(cleanText, chosenVoice, emotion, speed);
       const cached = ttsCache.get(cacheKey);
       if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -110,7 +128,7 @@ async function startServer() {
           success: true,
           audioBase64: cached.audioBase64,
           mimeType: 'audio/wav',
-          voiceName,
+          voiceName: voiceName || chosenVoice,
           emotion,
           text: cleanText,
           generatedAt: new Date(cached.timestamp).toISOString(),
@@ -118,30 +136,30 @@ async function startServer() {
         });
       }
 
-      // Emotion & style instructions for speech delivery
-      const toneParts: string[] = [];
+      // Build style & emotion system instruction
+      const styleDirectives: string[] = [];
       if (isCustomVoice && customStylePrompt) {
-        toneParts.push(`custom vocal tone "${customStylePrompt}"`);
+        styleDirectives.push(`Vocal style: ${customStylePrompt}`);
+      } else if (customStylePrompt) {
+        styleDirectives.push(`Tone: ${customStylePrompt}`);
       }
       if (emotion && emotion !== 'Natural') {
-        toneParts.push(`${emotion.toLowerCase()} mood`);
+        styleDirectives.push(`Emotion: ${emotion}`);
       }
 
-      let promptInstruction = '';
-      if (toneParts.length > 0) {
-        promptInstruction = `Speak with a ${toneParts.join(' and ')}: `;
-      }
-
-      const promptText = `${promptInstruction}${cleanText}`;
+      const systemInstruction = styleDirectives.length > 0
+        ? `You are an AI Voice Studio narrator. Speak clearly in Hindi and English. ${styleDirectives.join('. ')}. Read only the exact provided text with appropriate pacing and expression.`
+        : 'You are an AI Voice Studio narrator. Read the provided text with clear, expressive, and natural articulation in Hindi and English.';
 
       const ai = getGeminiClient();
 
-      // Request audio speech generation using Gemini Flash TTS dedicated model
+      // Request audio speech generation using Gemini Flash TTS model
       const response = await ai.models.generateContent({
         model: 'gemini-3.1-flash-tts-preview',
-        contents: [{ parts: [{ text: promptText }] }],
+        contents: [{ parts: [{ text: cleanText }] }],
         config: {
           responseModalities: [Modality.AUDIO],
+          systemInstruction,
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {

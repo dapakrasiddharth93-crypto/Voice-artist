@@ -5,9 +5,13 @@ export interface VoiceOption {
   accent: string;
   description: string;
   descriptionHi: string;
+  sampleText?: string;
+  sampleTextHi?: string;
   tag: string;
   avatarColor: string;
   iconName: string;
+  category?: 'trending' | 'standard' | 'creator' | 'story' | 'character';
+  isTrending?: boolean;
   isCustom?: boolean;
   baseVoice?: string;
   sampleAudioBase64?: string;

@@ -1,12 +1,22 @@
 import React from 'react';
 import { Sparkles, Info, Mic, Plus } from 'lucide-react';
+import { DailyQuotaTracker, DAILY_QUOTA_LIMIT } from './DailyQuotaTracker';
 
 interface HeaderProps {
   onOpenGuide: () => void;
   onOpenAddVoice?: () => void;
+  dailyUsageCount?: number;
+  maxDailyQuota?: number;
+  onResetUsage?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onOpenGuide, onOpenAddVoice }) => {
+export const Header: React.FC<HeaderProps> = ({
+  onOpenGuide,
+  onOpenAddVoice,
+  dailyUsageCount = 0,
+  maxDailyQuota = DAILY_QUOTA_LIMIT,
+  onResetUsage,
+}) => {
   return (
     <header className="border-b border-white/5 bg-[#080a0f]/80 backdrop-blur-md sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between">
@@ -31,25 +41,31 @@ export const Header: React.FC<HeaderProps> = ({ onOpenGuide, onOpenAddVoice }) =
           </div>
         </div>
 
-        {/* Add Voice & Help */}
-        <div className="flex items-center gap-2.5 sm:gap-4">
+        {/* Right Section: Quota Tracker, Add Voice & Help */}
+        <div className="flex items-center gap-2 sm:gap-3.5">
+          {/* Visual Daily Quota Tracker */}
+          <DailyQuotaTracker
+            usedCount={dailyUsageCount}
+            maxLimit={maxDailyQuota}
+            onResetUsage={onResetUsage}
+          />
+
           {onOpenAddVoice && (
             <button
               type="button"
               onClick={onOpenAddVoice}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold font-mono bg-gradient-to-r from-[#00f2ff]/20 to-[#7000ff]/20 hover:from-[#00f2ff]/30 hover:to-[#7000ff]/30 border border-[#00f2ff]/40 text-[#00f2ff] shadow-[0_0_12px_rgba(0,242,255,0.2)] transition"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold font-mono bg-gradient-to-r from-[#00f2ff]/20 to-[#7000ff]/20 hover:from-[#00f2ff]/30 hover:to-[#7000ff]/30 border border-[#00f2ff]/40 text-[#00f2ff] shadow-[0_0_12px_rgba(0,242,255,0.2)] transition cursor-pointer"
               title="Record and add your own custom voice profile"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">+ ADD VOICE (अपनी आवाज़)</span>
-              <span className="sm:hidden">+ VOICE</span>
+              <span>+ ADD VOICE</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenGuide}
-            className="p-2 text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition backdrop-blur-sm"
+            className="p-2 text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition backdrop-blur-sm cursor-pointer"
             title="How to use & Voice tips"
           >
             <Info className="w-4 h-4 text-[#00f2ff]" />
@@ -59,4 +75,5 @@ export const Header: React.FC<HeaderProps> = ({ onOpenGuide, onOpenAddVoice }) =
     </header>
   );
 };
+
 
